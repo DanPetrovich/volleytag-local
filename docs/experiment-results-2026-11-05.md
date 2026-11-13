@@ -270,6 +270,20 @@ Extra Trees — 79,16% recall и 63,87% specificity. Это отрицатель
   long-context LOSO-протокол дал macro recall 16,67%, macro precision 19,05%
   и minimum-fold recall 0%. Маршрут не продвинут; два остальных набора границ
   требуют такого же явного аудита до вывода о необратимом domain shift.
+- Два оставшихся набора границ также повторно проверены целиком: 16/16 для
+  far2 и 13/13 для oldstraight. Пользователь скорректировал каждый интервал;
+  средний абсолютный сдвиг начала/конца составил 0,35/0,36 секунды для far2 и
+  0,33/0,24 секунды для oldstraight, максимальный — 2,31/1,52 и 0,93/0,53
+  секунды соответственно. Новые границы дали 134/294 active/dead секундных
+  точек far2 и 87/184 oldstraight после replay-mask. R3D/motion/ball признаки
+  повторно не извлекались: изменены только human labels для тех же item IDs.
+- Финальный three-source LOSO после полного ручного аудита улучшился до macro
+  recall 20,97% и macro precision 25,00%, но minimum-fold recall остался 0%.
+  По источникам: KEAZ 1/15 при 1/4 precision, far2 9/16 при 9/18, oldstraight
+  0/13 при 0/2. Предзаданный sanity-критерий 50% macro recall, 30% minimum-fold
+  recall и 30% macro precision не пройден. Это подтверждает domain shift между
+  ракурсами даже на полностью перепроверенных границах; generic long-context
+  state route не продвинут и замороженные evaluation-матчи не использовались.
 - Первый R3D-18 baseline проверен по протоколу leave-one-whole-source-out, чтобы
   фон одного видео не попадал одновременно в train и validation. Лучший
   logistic baseline получил recall 68,00% для разрешения подачи, 56,25% для
