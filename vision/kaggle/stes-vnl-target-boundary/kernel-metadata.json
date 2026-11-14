@@ -1,0 +1,18 @@
+{
+  "id": "daniilpet/volleytag-stes-target-boundary-sanity",
+  "title": "VolleyTag STES target boundary sanity",
+  "code_file": "stes_vnl_target_boundary.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_internet": true,
+  "dataset_sources": [
+    "daniilpet/volleytag-vnl-stes-15-private"
+  ],
+  "competition_sources": [],
+  "kernel_sources": [
+    "daniilpet/volleytag-stes-vnl-pipeline-smoke"
+  ],
+  "model_sources": []
+}
