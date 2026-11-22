@@ -1,9 +1,11 @@
 const video = document.querySelector('#video');
 const els = Object.fromEntries([...document.querySelectorAll('[id]')].map(el => [el.id, el]));
-const STORAGE_KEY = 'volleytag-51-events-v2';
-const SETTINGS_KEY = 'volleytag-51-settings-v2';
+const pageParams = new URLSearchParams(location.search);
+const matchSlug = (pageParams.get('match') || '').replace(/[^a-z0-9_-]/gi, '').slice(0, 80);
+const STORAGE_KEY = matchSlug ? `volleytag-51-events-v2:${matchSlug}` : 'volleytag-51-events-v2';
+const SETTINGS_KEY = matchSlug ? `volleytag-51-settings-v2:${matchSlug}` : 'volleytag-51-settings-v2';
 const SHEETS_KEY = 'volleytag-sheets-settings-v1';
-const MATCH_ID_KEY = 'volleytag-current-match-id-v1';
+const MATCH_ID_KEY = matchSlug ? `volleytag-current-match-id-v1:${matchSlug}` : 'volleytag-current-match-id-v1';
 
 const labels = {
   reception: { label: 'Приём', perfect: 'идеальный', positive: 'позитивный', negative: 'негативный', error: 'ошибка' },
@@ -299,6 +301,23 @@ function loadVideoFile(file) {
   showToast(`Видео загружено: ${file.name}`);
 }
 
+function loadVideoFromQuery() {
+  const videoPath = pageParams.get('video');
+  if (!videoPath) return;
+  const source = new URL(videoPath, location.href);
+  if (source.origin !== location.origin) return showToast('Разрешены только локальные видео проекта');
+  video.src = source.href;
+  video.load();
+  els.videoEmpty.hidden = true;
+}
+
+function applyQueryMetadata() {
+  if (pageParams.has('date')) els.matchDate.value = pageParams.get('date');
+  if (pageParams.has('competition')) els.competition.value = pageParams.get('competition');
+  if (pageParams.has('opponent')) els.opponent.value = pageParams.get('opponent');
+  if (pageParams.has('sets')) els.setsPlayed.value = pageParams.get('sets');
+}
+
 els.videoFile.addEventListener('change', event => {
   loadVideoFile(event.target.files[0]);
   event.target.value = '';
@@ -392,10 +411,16 @@ if (typeof settings.pause === 'boolean') els.pauseAfterTag.checked = settings.pa
 if (settings.voiceOffset != null) els.voiceOffset.value = settings.voiceOffset;
 const sheetsSettings = loadJson(SHEETS_KEY, {});
 const localConfig = window.VOLLEYTAG_CONFIG || {};
-els.matchDate.value = sheetsSettings.date || new Date().toISOString().slice(0, 10);
-els.competition.value = sheetsSettings.competition || '';
-els.opponent.value = sheetsSettings.opponent || '';
-els.setsPlayed.value = sheetsSettings.sets || 3;
+els.matchDate.value = pageParams.get('date') || sheetsSettings.date || new Date().toISOString().slice(0, 10);
+els.competition.value = pageParams.get('competition') || sheetsSettings.competition || '';
+els.opponent.value = pageParams.get('opponent') || sheetsSettings.opponent || '';
+els.setsPlayed.value = pageParams.get('sets') || sheetsSettings.sets || 3;
 els.sheetsEndpoint.value = sheetsSettings.endpoint || localConfig.endpoint || '';
 els.sheetsToken.value = sheetsSettings.token || localConfig.token || '';
+applyQueryMetadata();
+loadVideoFromQuery();
 render();
+window.addEventListener('pageshow', () => {
+  applyQueryMetadata();
+  loadVideoFromQuery();
+});
