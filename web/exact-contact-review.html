@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>VolleyTag — проверка касаний</title>
-  <link rel="stylesheet" href="exact-contact-review.css?v=2">
+  <link rel="stylesheet" href="exact-contact-review.css?v=3">
 </head>
 <body>
   <header>
@@ -30,13 +30,14 @@
       </div>
       <div class="navigation">
         <button id="back">← Назад</button>
+        <button id="cue" hidden title="Поставить на паузу у предполагаемого касания без записи ответа">К подсказке</button>
         <button id="resume" hidden>Продолжить</button>
         <span id="previous"></span>
       </div>
     </section>
     <aside>
       <h2>Когда ты коснулся мяча?</h2>
-      <p>Ищи действие из заголовка. Время в журнале приблизительное. Поставь на паузу и найди стрелками кадр касания.</p>
+      <p>Ищи действие из заголовка у №51. Поставь на паузу и найди стрелками кадр касания. Если рук не видно и непонятно, кто коснулся мяча, выбери «Не уверен».</p>
       <div class="decisions">
         <button id="contact"><kbd>C</kbd>Касание сейчас</button>
         <button id="nongame"><kbd>G</kbd>Касание вне розыгрыша</button>
@@ -54,6 +55,6 @@
       <button id="retry" hidden>Повторить сохранение</button>
     </aside>
   </main>
-  <script src="exact-contact-review.js?v=4"></script>
+  <script src="exact-contact-review.js?v=6"></script>
 </body>
 </html>

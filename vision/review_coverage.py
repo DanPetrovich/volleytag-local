@@ -7,10 +7,14 @@ import math
 from pathlib import Path
 from urllib.parse import urlencode
 
+from build_dense_rally_state_samples import validate_rallies
 
-def join_hints(clips: list[dict]) -> dict:
+
+def join_hints(clips: list[dict], min_pause_s: float = 0.) -> dict:
     if not clips:
         raise ValueError("no clips")
+    if not math.isfinite(min_pause_s) or min_pause_s < 0:
+        raise ValueError("minimum pause must be finite and non-negative")
     first = clips[0]
     start = end = float(first["start_s"])
     windows, candidates = [], []
@@ -26,7 +30,8 @@ def join_hints(clips: list[dict]) -> dict:
             if not previous_end <= left < right <= end:
                 raise ValueError("invalid or overlapping review windows")
             previous_end = right
-            if windows and windows[-1]["end_s"] == left:
+            # Only bridge internal playback gaps. Keep raw proposals and clip edges intact.
+            if windows and (windows[-1]["end_s"] == left or left - windows[-1]["end_s"] < min_pause_s):
                 windows[-1]["end_s"] = right
             else:
                 windows.append(dict(start_s=left, end_s=right))
@@ -49,17 +54,73 @@ def coverage(data: dict, events: list[dict]) -> dict:
                 playback_estimate_s=normal + (duration - normal) / 2.5)
 
 
+def live_coverage(data: dict, rallies: list[dict]) -> dict:
+    """Measure playback speed during play, independently of any player's event log."""
+    validate_rallies(rallies, data["start_s"], data["end_s"])
+    windows = data["windows"] or [data]  # The player disables acceleration with no hints.
+    live = normal = 0.
+    full = missed = short = short_full = clipped = 0
+    for row in rallies:
+        start, end = float(row["start_s"]), float(row["end_s"])
+        if not math.isfinite(start + end):
+            raise ValueError("invalid rally time")
+        if row.get("clipped"):
+            clipped += 1
+            continue
+        duration = end - start
+        overlap = sum(max(0., min(end, w["end_s"]) - max(start, w["start_s"])) for w in windows)
+        covered = math.isclose(overlap, duration, abs_tol=1e-6)
+        live += duration
+        normal += overlap
+        full += covered
+        missed += overlap == 0
+        if duration < 4:
+            short += 1
+            short_full += covered
+    return dict(rallies=len(rallies) - clipped, clipped_excluded=clipped, full=full,
+                fully_accelerated=missed, short=short, short_full=short_full,
+                live_s=round(live, 3), live_normal_s=round(normal, 3),
+                live_normal_fraction=normal / live if live else None)
+
+
+def reviewed_intervals(data, queue_path, results_path):
+    queue, results = (json.loads(path.read_text()) for path in (queue_path, results_path))
+    if (queue.get("kind") != "volleytag.rally-interval-timeline-review-queue"
+            or results.get("kind") != "volleytag.rally-interval-timeline-results"
+            or any(queue.get(k) != data[k] for k in ("video", "start_s", "end_s"))
+            or results.get("video", data["video"]) != data["video"]
+            or not results.get("queue") or Path(results["queue"]).resolve() != queue_path.resolve()
+            or queue.get("split") not in {"train", "calibration"}
+            or results.get("split") != queue["split"]
+            or any(r.get("frozen_tests_used") is not False for r in (queue, results))
+            or results.get("pending_start") is not None):
+        raise ValueError("expected a matching completed development timeline")
+    rows = results["rallies"]
+    answers = results.get("audit_answers", {})
+    if (len({r["id"] for r in rows}) != len(rows)
+            or any(answers.get(r["id"], {}).get("decision") not in {"correct", "adjusted", "added"}
+                   for r in rows)):
+        raise ValueError("duplicate or unreviewed rally")
+    return live_coverage(data, rows)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("clips", nargs="+", type=Path)
     parser.add_argument("--events", type=Path, help="matching manual JSON backup, aggregate check only")
+    parser.add_argument("--timeline", type=Path, nargs=2, metavar=("QUEUE", "RESULTS"),
+                        help="compare playback windows with a reviewed development timeline")
+    parser.add_argument("--min-pause-s", type=float, default=0.,
+                        help="leave shorter internal gaps at normal speed (original seconds)")
     parser.add_argument("--output", type=Path, help="new hints file for playback")
     args = parser.parse_args()
-    if not args.output and not args.events:
-        parser.error("specify --events or --output")
-    data = join_hints([json.loads(path.read_text()) for path in args.clips])
+    if not args.output and not args.events and not args.timeline:
+        parser.error("specify --events, --timeline or --output")
+    data = join_hints([json.loads(path.read_text()) for path in args.clips], args.min_pause_s)
     if args.events:
         print(json.dumps(coverage(data, json.loads(args.events.read_text())["events"])))
+    if args.timeline:
+        print(json.dumps(reviewed_intervals(data, *args.timeline), allow_nan=False))
     if args.output:
         output = args.output.resolve()
         if Path("vision/runs").resolve() not in output.parents or output.suffix != ".json":

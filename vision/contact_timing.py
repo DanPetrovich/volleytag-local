@@ -29,21 +29,27 @@ def matches(truth, proposed, tolerance):
     return hits
 
 
-def propose(samples, windows, duration):
+def uniform_control(grid, count):
+    return [grid[int((i + .5) * len(grid) / count)] for i in range(count)]
+
+
+def propose(samples, windows, duration, *, max_peaks=None):
     """Keep up to five peaks per minute and an equally sized uniform control."""
     grid = sorted(t for t in samples if any(w["start_s"] <= t <= w["end_s"] for w in windows))
     limit = int(duration // 12)
     if not grid or not limit:
         raise ValueError("need review windows and at least 12 seconds")
+    if max_peaks is not None:
+        if max_peaks <= 0:
+            raise ValueError("need a positive comparison budget")
+        limit = min(limit, max_peaks)
     peaks = []
     for t in sorted(grid, key=lambda x: -samples[x]):
         if samples[t] > 0 and all(abs(t - prev) >= 3 for prev in peaks):
             peaks.append(t)
             if len(peaks) == limit:
                 break
-    n = len(peaks)
-    control = [grid[int((i + .5) * len(grid) / n)] for i in range(n)]
-    return dict(ball=sorted(peaks), uniform=control)
+    return dict(ball=sorted(peaks), uniform=uniform_control(grid, len(peaks)))
 
 
 def from_cache(path, playback):
@@ -56,9 +62,12 @@ def from_cache(path, playback):
         times, features = data["times"], data["features"]
     if (video != hints["video"] or not hints["start_s"] <= start < end <= hints["end_s"]
             or times.ndim != 1 or not len(times) or features.shape != (len(times), 89)
-            or not np.isfinite(features).all() or not np.isfinite(times).all()
-            or times[0] - 1 < start or times[-1] + 1 > end or not (np.diff(times) == 1).all()):
+            or not np.isfinite(features).all() or not np.isfinite(times).all()):
         raise ValueError("incompatible review features or playback file")
+    # Mirror extract_review_features.review_times without requiring OpenCV to read a cache.
+    if (len(times) != math.floor(end - start - 5 + 1e-6) + 1
+            or not np.array_equal(times, start + 3 + np.arange(len(times)))):
+        raise ValueError("incomplete or shifted review time grid")
     samples = {}
     # extract_review_features stores 38 motion features, then 5 detection counts,
     # then 5 (confidence, x, y, area) tuples from trajectory_features.
@@ -71,11 +80,13 @@ def from_cache(path, playback):
                 proposals=propose(samples, hints["windows"], end - start))
 
 
-def review_items(source, clip, backup, fps):
+def review_items(source, clip, backup, fps, manual_delay_s=None):
     if (backup.get("player") != 51 or not math.isfinite(fps) or fps <= 0
             or backup.get("frozen_tests_used")):
         raise ValueError("expected a development backup for player 51 and valid fps")
     items = []
+    if manual_delay_s is not None and not 0 < manual_delay_s < 7:
+        raise ValueError("manual delay must be inside the seven-second lead-in")
     left, right = clip["start_s"], clip["end_s"]
     for row in backup["events"]:
         if int(row["set"]) != 1 or row.get("player", 51) != 51:
@@ -84,10 +95,16 @@ def review_items(source, clip, backup, fps):
         if not math.isfinite(t) or t < 0:
             raise ValueError("invalid event timestamp")
         if left <= t < right:
-            items.append(dict(id=f"timing-{source}-{row['id']}", source=source,
-                              event_id=row["id"], video=clip["video"], action=row["action"],
-                              fps=fps, approx_time_s=t, window_start_s=max(left, t - 7),
-                              window_end_s=min(right, t + 1)))
+            item = dict(id=f"timing-{source}-{row['id']}", source=source,
+                        event_id=row["id"], video=clip["video"], action=row["action"],
+                        input_source=row.get("source"), fps=fps, approx_time_s=t,
+                        window_start_s=max(left, t - 7), window_end_s=min(right, t + 1))
+            # Voice timestamps may already include the user's configured offset.
+            if item["input_source"] == "manual" and manual_delay_s is not None:
+                cue = round(t - manual_delay_s, 3)
+                if item["window_start_s"] < cue < item["window_end_s"]:
+                    item["review_cue_s"] = cue
+            items.append(item)
     if len({r["id"] for r in items}) != len(items):
         raise ValueError("duplicate event ID")
     return sorted(items, key=lambda item: item["approx_time_s"])
@@ -97,7 +114,16 @@ def read_json(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def build(groups):
+def read_answers(queue_path, answer_path):
+    payload = read_json(answer_path)
+    if (payload.get("kind") != "volleytag.exact-contact-results"
+            or not isinstance(payload.get("answers"), dict)
+            or Path(payload["queue"]).resolve() != queue_path.resolve()):
+        raise ValueError("answers belong to a different queue")
+    return payload["answers"]
+
+
+def build(groups, manual_delay_s=None):
     import cv2
 
     items, clips = [], []
@@ -114,7 +140,7 @@ def build(groups):
                 raise ValueError("missing or too short video")
         finally:
             cap.release()
-        items.extend(review_items(source, clip, read_json(events), fps))
+        items.extend(review_items(source, clip, read_json(events), fps, manual_delay_s))
         clips.append(clip)
     if not items:
         raise ValueError("no first-set marks in selected intervals")
@@ -127,8 +153,18 @@ def compare(times, proposals, logged):
         for lag in ((0, 2) if logged else (0,)):
             predictions = [t + lag for t in peaks]
             result[f"{name}_plus_{lag}s"] = {
-                f"within_{tol}s": matches(times, predictions, tol) for tol in (1, 2)}
+                f"within_{tol}s": matches(times, predictions, tol) for tol in (.25, .5, 1, 2)}
     return result
+
+
+def cue_errors(errors):
+    """Keep the original event pairing even when consecutive contact windows overlap."""
+    absolute = [abs(round(float(e), 3)) for e in errors]
+    return dict(total=len(absolute),
+                median_abs_error_s=round(median(absolute), 4) if absolute else None,
+                within_250ms=sum(e <= .25 for e in absolute),
+                within_500ms=sum(e <= .5 for e in absolute),
+                within_1s=sum(e <= 1 for e in absolute))
 
 
 def report(queue, answers=None):
@@ -145,25 +181,39 @@ def report(queue, answers=None):
     result = []
     for index, clip in enumerate(queue["clips"]):
         rows = [r for r in items if r["source"] == index]
-        marks = [r["approx_time_s"] for r in rows]
+        # A visual check has no logged event. Never use its clip position as a timestamp.
+        marks = [r["approx_time_s"] for r in rows if r.get("input_source") != "visual_check"]
         entry = {"source": index, "logged": compare(marks, clip["proposals"], True)}
         if answers is not None:
-            exact, lags, counts = [], [], Counter()
+            exact, lags, counts, errors = [], [], Counter(), []
+            checks, extra = Counter(), []
             for item in rows:
                 answer = answers[item["id"]]
                 decision = answer["decision"]
                 if answer.get("item_id") != item["id"] or decision not in DECISIONS:
                     raise ValueError("answer does not match queue")
-                counts[decision] += 1
                 t = answer.get("exact_contact_time_s")
                 if decision in {"contact", "nongame_contact"} and (
                         t is None or not item["window_start_s"] <= t <= item["window_end_s"]):
                     raise ValueError("contact outside the reviewed interval")
+                if item.get("input_source") == "visual_check":
+                    checks[decision] += 1
+                    if decision == "contact":
+                        extra.append(t)
+                    continue
+                counts[decision] += 1
                 if decision == "contact":
                     exact.append(t)
                     lags.append(item["approx_time_s"] - t)
+                    if item.get("input_source") == "manual" and "review_cue_s" in item:
+                        errors.append(item["review_cue_s"] - t)
             entry.update(decisions=dict(counts), visible=compare(exact, clip["proposals"], False),
                          median_log_delay_s=round(median(lags), 3) if lags else None)
+            if checks:
+                entry["visual_checks"] = dict(decisions=dict(checks), visible=compare(
+                    extra, clip["proposals"], False))
+            if any("review_cue_s" in item for item in rows):
+                entry["manual_review_cue"] = cue_errors(errors)
         result.append(entry)
     return result
 
@@ -175,6 +225,8 @@ def main():
     create.add_argument("--clip", type=Path, nargs=3, action="append", required=True,
                         metavar=("REVIEW_NPZ", "PLAYBACK_JSON", "EVENT_BACKUP"))
     create.add_argument("--output", type=Path, required=True)
+    create.add_argument("--manual-delay-s", type=float,
+                        help="optional review cue before manual log times, no effect on predictions")
     score = sub.add_parser("report")
     score.add_argument("queue", type=Path)
     score.add_argument("--answers", type=Path)
@@ -186,7 +238,7 @@ def main():
             parser.error("choose a new JSON path in vision/runs/")
         if path.exists() or path.with_name(path.stem + "-answers.json").exists():
             parser.error("queue or answers already exist")
-        queue = build(args.clip)
+        queue = build(args.clip, args.manual_delay_s)
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("x", encoding="utf-8") as handle:
             json.dump(queue, handle, indent=2, allow_nan=False, ensure_ascii=False)
@@ -194,12 +246,7 @@ def main():
     else:
         queue = read_json(args.queue)
         if args.answers:
-            payload = read_json(args.answers)
-            if (payload.get("kind") != "volleytag.exact-contact-results"
-                    or not isinstance(payload.get("answers"), dict)
-                    or Path(payload["queue"]).resolve() != args.queue.resolve()):
-                parser.error("answers belong to a different queue")
-            answers = payload["answers"]
+            answers = read_answers(args.queue, args.answers)
     print(json.dumps(report(queue, answers), indent=2, allow_nan=False))
 
 

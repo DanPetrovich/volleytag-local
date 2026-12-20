@@ -1,3 +1,4 @@
+import json
 import sys
 import tempfile
 import unittest
@@ -5,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from review_coverage import coverage, join_hints
+from review_coverage import coverage, join_hints, live_coverage, reviewed_intervals
 
 try:
     import numpy as np
@@ -37,10 +38,53 @@ class PlaybackTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 join_hints([self.clip, other])
 
+    def test_short_internal_gaps_only_and_no_changes_to_original_candidates(self):
+        clip = dict(self.clip, windows=[dict(start_s=1, end_s=6)], candidates=[dict(start_s=2, end_s=5)])
+        other = dict(self.adjacent, windows=[dict(start_s=10, end_s=12), dict(start_s=17, end_s=18)])
+        self.assertEqual(len(join_hints([clip, other])["windows"]), 3)
+        guarded = join_hints([clip, other], min_pause_s=5)
+        self.assertEqual(guarded["windows"], [dict(start_s=1, end_s=12), dict(start_s=17, end_s=18)])
+        self.assertEqual(guarded["candidates"], clip["candidates"])
+        self.assertEqual(clip["windows"][0]["end_s"], 6)
+        for value in (float("nan"), -1, float("inf")):
+            with self.assertRaises(ValueError):
+                join_hints([clip], value)
+
     def test_empty_hints_do_not_accelerate_all_video(self):
         stats = coverage(dict(self.clip, windows=[]), [])
         self.assertEqual(stats["normal_fraction"], 1.)
         self.assertIsNone(stats["mark_coverage"])
+
+    def test_partial_live_play_short_rallies_and_clipped_edges(self):
+        rallies = [dict(start_s=a, end_s=b, clipped=clipped, start_confidence="inferred",
+                        end_confidence="exact") for a, b, clipped in
+                   [(0, 1, True), (1, 2, False), (3, 7, False), (7.5, 9.5, False)]]
+        self.assertEqual(live_coverage(self.clip, rallies),
+                         dict(rallies=3, clipped_excluded=1, full=1, fully_accelerated=1,
+                              short=2, short_full=1, live_s=7., live_normal_s=4.,
+                              live_normal_fraction=4 / 7))
+        self.assertEqual(live_coverage(dict(self.clip, windows=[]), rallies)["full"], 3)
+        with self.assertRaises(ValueError):
+            live_coverage(self.clip, rallies[::-1])
+
+    def test_only_matching_reviewed_development_timelines(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path, answers = (Path(tmp) / s for s in ("queue.json", "answers.json"))
+            queue = dict(self.clip, kind="volleytag.rally-interval-timeline-review-queue",
+                         split="calibration", frozen_tests_used=False)
+            path.write_text(json.dumps(queue))
+            result = dict(kind="volleytag.rally-interval-timeline-results", queue=str(path),
+                          split="calibration", frozen_tests_used=False,
+                          rallies=[dict(id="r", start_s=6, end_s=10, start_confidence="exact",
+                                        end_confidence="inferred")],
+                          audit_answers={"r": dict(decision="added")})
+            answers.write_text(json.dumps(result))
+            self.assertEqual(reviewed_intervals(self.clip, path, answers)["full"], 1)
+            for change in (dict(pending_start={}), dict(queue="wrong"), dict(video="other.mp4"),
+                           dict(frozen_tests_used=True), dict(split="frozen_eval"), dict(audit_answers={})):
+                answers.write_text(json.dumps(dict(result, **change)))
+                with self.assertRaises(ValueError):
+                    reviewed_intervals(self.clip, path, answers)
 
 
 @unittest.skipUnless(HAS_VISION, "requires NumPy and sklearn")

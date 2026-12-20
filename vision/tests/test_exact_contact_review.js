@@ -112,6 +112,54 @@ test("old queues retain the 30 fps default, explicit result paths and both legac
   assert.equal(explicit.writes[0].auditPath, "private/test.json");
 });
 
+test("manual cues change only the preview, not replay, logged time or confirmed answers", async () => {
+  const item = { ...items[0], window_start_s: 3, input_source: "manual", review_cue_s: 8 };
+  const t = await review({ rows: [item, items[1]] });
+  assert.equal(t.video.currentTime, 6.5);
+  assert.equal(t.$("#cue").hidden, false);
+  t.key("KeyR");
+  assert.equal(t.video.currentTime, 3);
+  assert.equal(t.video.paused, false);
+  t.$("#cue").click();
+  assert.equal(t.video.currentTime, 8);
+  assert.equal(t.video.paused, true);
+  assert.equal(t.writes.length, 0);
+  t.$("#replay").click();
+  assert.equal(t.video.currentTime, 3);
+  t.video.currentTime = 8.375;
+  await t.$("#contact").click();
+  assert.equal(t.writes[0].answers.a.exact_contact_time_s, 8.375);
+  assert.equal(t.writes[0].answers.a.offset_from_approx_s, -1.625);
+  assert.equal(t.$("#cue").hidden, true);
+  assert.equal(t.video.currentTime, 18);
+  t.key("Backspace");
+  assert.equal(t.video.currentTime, 8.375);
+  const nearStart = await review({ rows: [{ ...item, review_cue_s: 3.2 }] });
+  assert.equal(nearStart.video.currentTime, 3);
+  assert.equal(nearStart.$("#cue").hidden, false);
+});
+
+test("visual checks are separate from approximate journal marks", async () => {
+  const t = await review({ rows: [{ ...items[0], input_source: "visual_check" }, items[1]] });
+  assert.match(t.$("#meta").textContent, /№51 · Проверка по видео/);
+  assert.doesNotMatch(t.$("#meta").textContent, /журнал/);
+  await t.$("#uncertain").click();
+  assert.match(t.$("#meta").textContent, /Метка в журнале/);
+});
+
+test("legacy, voice, malformed and out-of-window cues leave the full clip untouched", async () => {
+  for (const [input_source, review_cue_s] of [
+    [undefined, undefined], [undefined, 10.9], ["voice", 10.9], ["other", 10.9],
+    ...[undefined, null, "10.9", NaN, Infinity, 8, 9, 11, 12].map(value => ["manual", value])
+  ]) {
+    const t = await review({ rows: [{ ...items[0], input_source, review_cue_s }] });
+    assert.equal(t.$("#cue").hidden, true);
+    t.$("#cue").click();
+    assert.equal(t.video.currentTime, 9);
+    assert.equal(t.writes.length, 0);
+  }
+});
+
 test("resume, correct an earlier answer, resume again, reload a completed queue", async () => {
   const t = await review({ stored: results({ a: first }) });
   assert.equal(t.video.currentTime, 18);

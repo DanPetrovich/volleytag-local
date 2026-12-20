@@ -28,6 +28,7 @@ button:hover:enabled, button:focus-visible { border-color: var(--blue) }
 button:disabled { opacity: .48; cursor: default }
 #time { margin-left: auto }
 .navigation { margin-top: 12px }
+#cue { color: var(--blue); background: #192b44 }
 aside { background: var(--panel); border-left: 1px solid var(--line) }
 aside p { margin: 12px 0 }
 aside button { display: flex; width: 100%; align-items: center; gap: 12px; text-align: left; padding: 14px }

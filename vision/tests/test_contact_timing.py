@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from contact_timing import QUEUE, from_cache, matches, propose, report, review_items
+from contact_timing import QUEUE, cue_errors, from_cache, matches, propose, report, review_items
 
 try:
     import numpy as np
@@ -67,22 +67,84 @@ class TimingTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "one answer"):
             report(queue, answers)
 
+    def test_only_manual_rows_get_an_optional_preview(self):
+        events = [dict(self.events[0], source="manual"),
+                  dict(self.events[1], source="voice"),
+                  dict(self.events[0], id="c", timestamp=113),
+                  dict(self.events[0], id="d", timestamp=91, source="manual")]
+        data = dict(player=51, events=events)
+        default = review_items(0, self.clip, data, 50)
+        self.assertTrue(all("review_cue_s" not in r for r in default))
+        items = review_items(0, self.clip, data, 50, manual_delay_s=2)
+        self.assertEqual([x.get("review_cue_s") for x in items], [None, 101.5, None, None])
+        self.assertEqual(items[1]["approx_time_s"], 103.5)
+        self.assertEqual(items[1]["window_start_s"], 96.5)
+        self.assertEqual(items[2]["input_source"], "voice")
+        for delay in (-1, 0, 7, float("nan")):
+            with self.assertRaises(ValueError):
+                review_items(0, self.clip, data, 50, manual_delay_s=delay)
+
+    def test_cue_is_scored_against_its_own_visible_event_only(self):
+        events = [dict(r, source="manual") for r in self.events]
+        items = review_items(0, self.clip, dict(player=51, events=events), 50, 2)
+        queue = dict(kind=QUEUE, clips=[self.clip], items=items)
+        first, second = [x["id"] for x in items]
+        answers = {first: dict(item_id=first, decision="contact", exact_contact_time_s=101.75),
+                   second: dict(item_id=second, decision="offscreen_contact")}
+        row, = report(queue, answers)
+        self.assertEqual(row["manual_review_cue"], cue_errors([.25]))
+        self.assertEqual(row["manual_review_cue"]["within_250ms"], 1)
+        self.assertEqual(row["manual_review_cue"]["total"], 1)
+        self.assertEqual(row["median_log_delay_s"], 1.75)
+        self.assertIsNone(cue_errors([])["median_abs_error_s"])
+
+    def test_visual_checks_do_not_change_logged_metrics_or_delay(self):
+        items = self.items()
+        items[1]["input_source"] = "visual_check"
+        answers = {r["id"]: dict(item_id=r["id"], decision="contact", exact_contact_time_s=t)
+                   for r, t in zip(items, [100., 110.])}
+        row, = report(dict(kind=QUEUE, clips=[self.clip], items=items), answers)
+        self.assertEqual(row["logged"]["total"], 1)
+        self.assertEqual(row["visible"]["total"], 1)
+        self.assertEqual(row["visual_checks"]["decisions"], {"contact": 1})
+        self.assertEqual(row["visual_checks"]["visible"]["ball_plus_0s"]["within_0.25s"], 1)
+        self.assertEqual(row["median_log_delay_s"], 3.5)
+
     @unittest.skipIf(np is None, "requires NumPy")
     def test_shared_half_seconds_and_video_alignment(self):
         with tempfile.TemporaryDirectory() as tmp:
             cache = Path(tmp) / "clip.npz"
             meta = dict(kind="volleytag.rally-assist.v1", video="a.mp4", start_s=0,
                         end_s=30, windows=[dict(start_s=0, end_s=30)], candidates=[])
-            x = np.zeros((2, 89), dtype="f4")
+            times = np.arange(3., 19.)
+            x = np.zeros((len(times), 89), dtype="f4")
             x[0, 55] = x[1, 47] = .8
-            np.savez(cache, video="a.mp4", start_s=0, end_s=20, times=[3, 4], features=x)
+            np.savez(cache, video="a.mp4", start_s=0, end_s=20, times=times, features=x)
             self.assertEqual(from_cache(cache, meta)["proposals"]["ball"], [3.5])
             with self.assertRaises(ValueError):
                 from_cache(cache, dict(meta, video="other.mp4"))
             x[1, 47] = .3
-            np.savez(cache, video="a.mp4", start_s=0, end_s=20, times=[3, 4], features=x)
+            np.savez(cache, video="a.mp4", start_s=0, end_s=20, times=times, features=x)
             with self.assertRaisesRegex(ValueError, "conflicting"):
                 from_cache(cache, meta)
+
+    @unittest.skipIf(np is None, "requires NumPy")
+    def test_requires_full_extractor_grid_even_for_fractional_windows(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp) / "clip.npz"
+            meta = dict(kind="volleytag.rally-assist.v1", video="a.mp4", start_s=0,
+                        end_s=30, windows=[dict(start_s=0, end_s=30)], candidates=[])
+            times = 2.25 + 3 + np.arange(16)
+
+            def read(grid):
+                np.savez(cache, video="a.mp4", start_s=2.25, end_s=22.75, times=grid,
+                         features=np.zeros((len(grid), 89), dtype="f4"))
+                return from_cache(cache, meta)
+
+            self.assertEqual(read(times)["proposals"]["ball"], [])
+            for grid in (times[1:], times[:-1], np.delete(times, 4), times + .5, times - 1):
+                with self.subTest(grid=grid), self.assertRaisesRegex(ValueError, "time grid"):
+                    read(grid)
 
 
 if __name__ == "__main__":

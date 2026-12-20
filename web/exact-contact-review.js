@@ -21,6 +21,12 @@ const fps = () => Number.isFinite(current().fps) && current().fps > 0 ? current(
 const firstPending = () => state.queue.findIndex(item => !Object.hasOwn(state.answers, item.id));
 const ready = () => state.phase === "ready";
 
+function reviewCue() {
+  const item = current(), cue = item?.review_cue_s;
+  return item?.input_source === "manual" && Number.isFinite(cue) &&
+    cue > item.window_start_s && cue < Math.min(item.window_end_s, video.duration) ? cue : null;
+}
+
 function clock(seconds) {
   const ms = Math.round(seconds * 1000);
   return String(Math.floor(ms / 60000)).padStart(2, "0") + ":" + ((ms % 60000) / 1000).toFixed(3).padStart(6, "0");
@@ -37,6 +43,7 @@ function phase(name) {
   const previous = state.answers[current()?.id];
   document.querySelectorAll("main button, #timeline").forEach(control => { control.disabled = !ready(); });
   $("#complete").hidden = !done;
+  $("#cue").hidden = $("#cue").disabled = !ready() || reviewCue() === null;
   $("#back").disabled = !done && (!ready() || state.index === 0);
   $("#back").textContent = done ? "← К последнему ответу" : "← Назад";
   $("#resume").hidden = !previous || done;
@@ -107,7 +114,9 @@ function loadItem(index, autoplay = false) {
   const item = current(), previous = state.answers[item.id];
   phase("loading");
   $("#action").textContent = actions[item.action] || "Проверка касания";
-  $("#meta").textContent = `Источник ${item.source + 1} · Метка в журнале ${clock(item.approx_time_s)} · ${Number(fps().toFixed(2))} кадр/с`;
+  const label = item.input_source === "visual_check" ? "№51 · Проверка по видео" :
+    `Метка в журнале ${clock(item.approx_time_s)}`;
+  $("#meta").textContent = `Источник ${item.source + 1} · ${label} · ${Number(fps().toFixed(2))} кадр/с`;
   const source = new URL("/" + relative(item.video), location.origin).href;
   function position() {
     timeline.min = item.window_start_s;
@@ -117,7 +126,8 @@ function loadItem(index, autoplay = false) {
       return;
     }
     video.playbackRate = state.speed;
-    const target = previous?.exact_contact_time_s ?? item.window_start_s;
+    const cue = reviewCue();
+    const target = previous?.exact_contact_time_s ?? (!previous && cue !== null ? cue - 1.5 : item.window_start_s);
     video.currentTime = Math.max(item.window_start_s, Math.min(Number(timeline.max), target));
     phase("ready");
     if (autoplay) play();
@@ -230,6 +240,10 @@ $("#prevFrame").onclick = () => seek(video.currentTime - 1 / fps());
 $("#nextFrame").onclick = () => seek(video.currentTime + 1 / fps());
 $("#play").onclick = () => video.paused ? play() : video.pause();
 $("#replay").onclick = () => { seek(current().window_start_s); play(); };
+$("#cue").onclick = () => {
+  const cue = reviewCue();
+  if (ready() && cue !== null) seek(cue);
+};
 $("#retry").onclick = save;
 $("#back").onclick = back;
 $("#resume").onclick = () => resume();
