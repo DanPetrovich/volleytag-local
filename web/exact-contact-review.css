@@ -1,1 +1,45 @@
-:root{color-scheme:dark;--bg:#0d111a;--panel:#151b2a;--line:#34405a;--text:#eef3ff;--muted:#aeb8ce;--lime:#a8ff20;--blue:#78b7ff}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:18px system-ui,sans-serif}header{height:76px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;padding:0 30px}header a{color:var(--text);text-decoration:none;font-size:25px;font-weight:700}header span{color:var(--lime);margin-right:12px}main{display:grid;grid-template-columns:minmax(0,1fr) 390px;min-height:calc(100vh - 76px)}.viewer{padding:28px}.video-wrap{position:relative;background:#000;border:1px solid var(--line);border-radius:20px;overflow:hidden;aspect-ratio:16/9}video{width:100%;height:100%;object-fit:contain}#flash{position:absolute;inset:0;display:grid;place-items:center;background:#0dcb6755;color:white;font-size:42px;font-weight:800;opacity:0;pointer-events:none;transition:opacity .12s}#flash.show{opacity:1}.controls{display:flex;align-items:center;gap:10px;margin-top:14px}.controls button,aside button{border:1px solid var(--line);background:#20283a;color:var(--text);border-radius:14px;padding:14px 18px;font-size:17px;cursor:pointer}.controls button:hover,aside button:hover{border-color:var(--blue)}#timeline{width:100%;margin-top:18px;accent-color:var(--lime)}#time{margin-left:auto;font-variant-numeric:tabular-nums}#meta{color:var(--muted)}aside{background:var(--panel);border-left:1px solid var(--line);padding:34px 28px}aside h1{font-size:34px;margin-top:0}aside p{color:var(--muted);line-height:1.5}aside button{display:flex;width:100%;align-items:center;gap:18px;margin:12px 0;text-align:left;padding:20px}aside button.primary{background:#20381b;border-color:#70b928}kbd{color:var(--lime);font:700 19px system-ui;min-width:24px}.keys{display:grid;gap:12px;margin-top:28px;color:var(--muted)}.keys span{display:flex;gap:10px}@media(max-width:900px){main{grid-template-columns:1fr}aside{border-left:0;border-top:1px solid var(--line)}}
+:root {
+  color-scheme: dark;
+  --bg: #0d111a; --panel: #151b2a; --line: #34405a;
+  --text: #eef3ff; --muted: #aeb8ce; --lime: #a8ff20; --blue: #78b7ff;
+}
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body { margin: 0; background: var(--bg); color: var(--text); font: 16px system-ui, sans-serif }
+header, .caption, .controls, .navigation { display: flex; align-items: center; gap: 8px; flex-wrap: wrap }
+header { min-height: 60px; padding: 12px 24px; border-bottom: 1px solid var(--line); justify-content: space-between }
+header a { color: var(--text); text-decoration: none; font-size: 22px; font-weight: 700 }
+header span, kbd, #saved, #complete { color: var(--lime) }
+#progress, #time, #meta { font-variant-numeric: tabular-nums }
+main { display: grid; grid-template-columns: minmax(0, 1fr) 350px; min-height: calc(100vh - 60px) }
+.viewer, aside { padding: 22px }
+.caption { justify-content: space-between; margin-bottom: 14px }
+h1, h2 { font-size: 23px; margin: 0 }
+#meta, #previous, aside p, .keys { color: var(--muted); line-height: 1.45 }
+.video-wrap { position: relative; background: #000; border: 1px solid var(--line); border-radius: 12px; overflow: hidden;
+  aspect-ratio: 16/9; width: 100%; max-height: max(260px, calc(100vh - 286px)) }
+video { width: 100%; height: 100%; object-fit: contain; display: block }
+#complete { position: absolute; inset: 0; display: grid; place-items: center; background: var(--panel); font-size: 22px; font-weight: 700 }
+#timeline { width: 100%; margin: 14px 0; accent-color: var(--lime) }
+button { border: 1px solid var(--line); background: #20283a; color: var(--text); border-radius: 10px;
+  padding: 11px 12px; font: 600 15px system-ui; cursor: pointer }
+button[aria-pressed=true], #contact { background: #20381b; border-color: #70b928 }
+button:hover:enabled, button:focus-visible { border-color: var(--blue) }
+button:disabled { opacity: .48; cursor: default }
+#time { margin-left: auto }
+.navigation { margin-top: 12px }
+aside { background: var(--panel); border-left: 1px solid var(--line) }
+aside p { margin: 12px 0 }
+aside button { display: flex; width: 100%; align-items: center; gap: 12px; text-align: left; padding: 14px }
+kbd { font: 700 16px system-ui; min-width: 22px }
+.keys, .decisions { display: grid; gap: 8px }
+.keys { margin-top: 20px; font-size: 14px }
+.keys span { display: flex; gap: 10px }
+.keys kbd { min-width: 94px }
+#saved { overflow-wrap: anywhere }
+#saved.error { color: #ffb59b }
+@media (max-width: 880px) {
+  main { grid-template-columns: 1fr }
+  aside { border-left: 0; border-top: 1px solid var(--line) }
+  .viewer, aside { padding: 16px }
+}

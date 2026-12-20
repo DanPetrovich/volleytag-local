@@ -1,49 +1,267 @@
-const $ = (selector) => document.querySelector(selector);
-const repoUrl = (path) => /^(?:[a-z]+:|\/)/i.test(path) ? path : `/${path}`;
+"use strict";
+
+const $ = selector => document.querySelector(selector);
 const params = new URLSearchParams(location.search);
-const queuePath = params.get("queue") || "vision/runs/touch-temporal-v1/exact-contact-queue.json";
-const resultPath = params.get("result") || "vision/runs/touch-temporal-v1/exact-contact-results.json";
-const video = $("#video");
-const state = { queue:[], answers:{}, index:0, saveTimer:null };
-const frameStep = 1 / 30;
+const relative = path => path.replace(/^\/+/, "");
+const queuePath = relative(params.get("queue") || "vision/runs/touch-temporal-v1/exact-contact-queue.json");
+const resultPath = relative(params.get("result") || (params.get("queue")
+  ? queuePath.replace(/\.json$/i, "-answers.json")
+  : "vision/runs/touch-temporal-v1/exact-contact-results.json"));
+const video = $("#video"), timeline = $("#timeline");
+const state = { queue: [], index: 0, answers: {}, pending: null, phase: "loading", speed: .5 };
+const actions = { serve: "Подача", attack: "Атака", defense: "Защита", reception: "Приём",
+  block: "Блок", set: "Передача", other: "Другое действие" };
+const decisions = {
+  KeyC: ["#contact", "contact"], KeyG: ["#nongame", "nongame_contact"],
+  KeyN: ["#none", "no_contact"], KeyO: ["#offscreen", "offscreen_contact"], KeyU: ["#uncertain", "uncertain"]
+};
+const buttons = Object.fromEntries(Object.values(decisions).map(([id, kind]) => [kind, $(id)]));
+const current = () => state.queue[state.index];
+const fps = () => Number.isFinite(current().fps) && current().fps > 0 ? current().fps : 30;
+const firstPending = () => state.queue.findIndex(item => !Object.hasOwn(state.answers, item.id));
+const ready = () => state.phase === "ready";
 
-function clock(seconds){const m=Math.floor(seconds/60),s=seconds-m*60;return `${String(m).padStart(2,"0")}:${s.toFixed(3).padStart(6,"0")}`}
-function current(){return state.queue[state.index]}
-function answered(){return Object.keys(state.answers).length}
-function updateProgress(){ $("#progress").textContent=`${state.index+1} / ${state.queue.length} · проверено ${answered()}` }
-function play(){video.play().catch(error=>{if(error.name!=="NotAllowedError")$("#saved").textContent=`Не удалось запустить видео: ${error.message}`})}
-
-async function save(){
-  clearTimeout(state.saveTimer); $("#saved").textContent="Сохраняю…";
-  const payload={auditPath:resultPath,schema_version:1,kind:"volleytag.exact-contact-results",queue:queuePath,answers:state.answers,updated_at:new Date().toISOString()};
-  try{const response=await fetch("/api/save-dataset-audit",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});if(!response.ok)throw new Error(await response.text());$("#saved").textContent="Сохранено ✓"}catch(error){$("#saved").textContent=`Ошибка: ${error.message}`}
+function clock(seconds) {
+  const ms = Math.round(seconds * 1000);
+  return String(Math.floor(ms / 60000)).padStart(2, "0") + ":" + ((ms % 60000) / 1000).toFixed(3).padStart(6, "0");
 }
 
-function loadItem(index, autoplay=true){
-  state.index=Math.max(0,Math.min(state.queue.length-1,index));
-  const item=current(); video.pause(); video.src=new URL(`/${item.video}`,location.origin).href; video.load();
-  video.addEventListener("loadedmetadata",()=>{
-    $("#timeline").min=item.window_start_s; $("#timeline").max=Math.min(item.window_end_s,video.duration);
-    video.currentTime=item.window_start_s; if(autoplay) play();
-    $("#meta").textContent=`Источник ${item.source+1} · ${item.action||"контроль"} · приблизительная метка ${clock(item.approx_time_s)}`;
-    updateProgress();
-  },{once:true});
+function status(text, error = false) {
+  $("#saved").textContent = text;
+  $("#saved").classList.toggle("error", error);
 }
 
-function flash(){const node=$("#flash");node.classList.add("show");setTimeout(()=>node.classList.remove("show"),160)}
-function answer(kind){
-  const item=current(); const exact=["contact","nongame_contact"].includes(kind)?Number(video.currentTime.toFixed(3)):null;
-  state.answers[item.id]={item_id:item.id,decision:kind,exact_contact_time_s:exact,offset_from_approx_s:exact===null?null:Number((exact-item.approx_time_s).toFixed(3)),answered_at:new Date().toISOString()};
-  flash(); save(); updateProgress(); setTimeout(()=>{if(state.index<state.queue.length-1)loadItem(state.index+1);else{$("#saved").textContent="Готово — вся очередь проверена ✓";video.pause()}},180);
+function phase(name) {
+  state.phase = name;
+  const done = name === "done";
+  const previous = state.answers[current()?.id];
+  document.querySelectorAll("main button, #timeline").forEach(control => { control.disabled = !ready(); });
+  $("#complete").hidden = !done;
+  $("#back").disabled = !done && (!ready() || state.index === 0);
+  $("#back").textContent = done ? "← К последнему ответу" : "← Назад";
+  $("#resume").hidden = !previous || done;
+  $("#retry").hidden = $("#retry").disabled = name !== "retry";
+  $("#previous").textContent = previous && !done
+    ? "Сохранён ответ · " + buttons[previous.decision].textContent.trim().slice(1).trim() : "";
+  if (state.queue.length) {
+    const count = Object.keys(state.answers).length;
+    $("#progress").textContent = (done ? "" : `Фрагмент ${state.index + 1} · `) + `Проверено ${count} из ${state.queue.length}`;
+  }
 }
-function replay(){const item=current();video.currentTime=item.window_start_s;play()}
-function step(delta){video.pause();const item=current();video.currentTime=Math.max(item.window_start_s,Math.min(item.window_end_s,video.currentTime+delta))}
 
-video.addEventListener("timeupdate",()=>{const item=current();if(!item)return;$("#time").textContent=clock(video.currentTime);$("#timeline").value=video.currentTime;if(video.currentTime>=item.window_end_s){video.pause();video.currentTime=item.window_end_s}});
-$("#timeline").addEventListener("input",e=>{video.pause();video.currentTime=Number(e.target.value)});
-$("#play").addEventListener("click",()=>video.paused?play():video.pause());
-$("#replay").addEventListener("click",replay);$("#prevFrame").addEventListener("click",()=>step(-frameStep));$("#nextFrame").addEventListener("click",()=>step(frameStep));
-$("#contact").addEventListener("click",()=>answer("contact"));$("#nongame").addEventListener("click",()=>answer("nongame_contact"));$("#none").addEventListener("click",()=>answer("no_contact"));$("#offscreen").addEventListener("click",()=>answer("offscreen_contact"));$("#uncertain").addEventListener("click",()=>answer("uncertain"));
-document.addEventListener("keydown",event=>{if(["INPUT","SELECT","TEXTAREA"].includes(event.target.tagName))return;if(event.code==="Space"){event.preventDefault();video.paused?play():video.pause()}else if(event.code==="ArrowLeft"){event.preventDefault();step(-frameStep)}else if(event.code==="ArrowRight"){event.preventDefault();step(frameStep)}else if(event.key.toLowerCase()==="r")replay();else if(event.key.toLowerCase()==="c")answer("contact");else if(event.key.toLowerCase()==="g")answer("nongame_contact");else if(event.key.toLowerCase()==="n")answer("no_contact");else if(event.key.toLowerCase()==="o")answer("offscreen_contact");else if(event.key.toLowerCase()==="u")answer("uncertain");else if(event.code==="Backspace"){event.preventDefault();loadItem(state.index-1,false)}});
+function validateQueue(queue) {
+  if (queue?.kind !== "volleytag.exact-contact-queue" || !Array.isArray(queue.items) || !queue.items.length) {
+    throw new Error("Пустая очередь или неверный формат");
+  }
+  const ids = new Set();
+  for (const item of queue.items) {
+    if (!item || typeof item.id !== "string" || !item.id || ids.has(item.id) ||
+        typeof item.video !== "string" || !item.video ||
+        ![item.window_start_s, item.approx_time_s, item.window_end_s].every(Number.isFinite) ||
+        item.window_start_s < 0 || item.window_start_s >= item.window_end_s ||
+        item.approx_time_s < item.window_start_s || item.approx_time_s > item.window_end_s) {
+      throw new Error("Проверь ID, видео и границы фрагментов");
+    }
+    ids.add(item.id);
+  }
+  return queue.items;
+}
 
-Promise.all([fetch(repoUrl(`${queuePath}?v=${Date.now()}`)).then(r=>r.json()),fetch(repoUrl(`${resultPath}?v=${Date.now()}`)).then(r=>r.ok?r.json():null).catch(()=>null)]).then(([queue,results])=>{state.queue=queue.items;state.answers=results?.answers||{};const first=state.queue.findIndex(item=>!state.answers[item.id]);loadItem(first<0?state.queue.length-1:first,false)}).catch(error=>{$("#saved").textContent=`Не удалось открыть очередь: ${error.message}`});
+async function readFile(path, optional = false) {
+  const response = await fetch("/" + path, { cache: "no-store" });
+  if (optional && response.status === 404) return null;
+  if (!response.ok) throw new Error("Ошибка чтения файла, HTTP " + response.status);
+  const data = await response.json();
+  if (!data) throw new Error("Пустой файл");
+  return data;
+}
+
+async function readAnswers() {
+  const result = await readFile(resultPath, true);
+  if (!result) return {};
+  if (result.kind !== "volleytag.exact-contact-results" || typeof result.queue !== "string" ||
+      relative(result.queue) !== queuePath || !result.answers ||
+      typeof result.answers !== "object" || Array.isArray(result.answers)) {
+    throw new Error("Файл ответов не соответствует очереди");
+  }
+  const ids = new Set(state.queue.map(item => item.id));
+  for (const [id, row] of Object.entries(result.answers)) {
+    if (!ids.has(id) || row?.item_id !== id || !Object.hasOwn(buttons, row.decision)) {
+      throw new Error("Проверь ID и решения в файле ответов");
+    }
+  }
+  return result.answers;
+}
+
+function play() {
+  if (!ready()) return;
+  if (video.currentTime >= Number(timeline.max)) video.currentTime = current().window_start_s;
+  video.play().catch(error => {
+    if (error.name !== "AbortError" && ready()) status("Для запуска нажми пробел");
+  });
+}
+
+function loadItem(index, autoplay = false) {
+  video.pause();
+  state.index = index;
+  const item = current(), previous = state.answers[item.id];
+  phase("loading");
+  $("#action").textContent = actions[item.action] || "Проверка касания";
+  $("#meta").textContent = `Источник ${item.source + 1} · Метка в журнале ${clock(item.approx_time_s)} · ${Number(fps().toFixed(2))} кадр/с`;
+  const source = new URL("/" + relative(item.video), location.origin).href;
+  function position() {
+    timeline.min = item.window_start_s;
+    timeline.max = Math.min(item.window_end_s, video.duration);
+    if (!(Number(timeline.max) > item.window_start_s)) {
+      status("Фрагмент вне видео. Проверь очередь.", true);
+      return;
+    }
+    video.playbackRate = state.speed;
+    const target = previous?.exact_contact_time_s ?? item.window_start_s;
+    video.currentTime = Math.max(item.window_start_s, Math.min(Number(timeline.max), target));
+    phase("ready");
+    if (autoplay) play();
+  }
+  if (video.src === source && video.readyState >= 1) position();
+  else {
+    video.onloadedmetadata = () => { video.onloadedmetadata = null; position(); };
+    video.src = source;
+    video.load();
+  }
+}
+
+function resume(autoplay = false) {
+  const next = firstPending();
+  if (next >= 0) return loadItem(next, autoplay);
+  video.pause();
+  phase("done");
+  $("#action").textContent = "Проверка завершена";
+  $("#meta").textContent = "";
+  status("Готово ✓ Все ответы записаны в файл");
+}
+
+async function save() {
+  if (!state.pending || (state.phase !== "retry" && !ready())) return;
+  phase("saving");
+  status("Сохраняю…");
+  try {
+    // Refuse stale snapshots. A lost POST response may already have reached disk.
+    const stored = JSON.stringify(await readAnswers());
+    if (stored !== JSON.stringify(state.pending.answers)) {
+      if (stored !== JSON.stringify(state.answers)) {
+        throw new Error("Ответы изменились в другой вкладке. Перезагрузи страницу");
+      }
+      const response = await fetch("/api/save-dataset-audit", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(state.pending)
+      });
+      if (!response.ok) throw new Error("HTTP " + response.status);
+      const ack = await response.json();
+      if (ack.ok !== true || ack.path !== resultPath) throw new Error("Нет подтверждения записи в выбранный файл");
+    }
+  } catch (error) {
+    phase("retry");
+    status("Запись не подтверждена. " + error.message, true);
+    return;
+  }
+  state.answers = state.pending.answers;
+  state.pending = null;
+  status("Сохранено ✓");
+  resume(true);
+}
+
+function answer(kind) {
+  if (!ready()) return;
+  video.pause();
+  const item = current();
+  if (video.seeking || video.readyState < 2 || video.currentTime < item.window_start_s ||
+      video.currentTime > Number(timeline.max)) {
+    status("Дождись нужного кадра и нажми ещё раз");
+    return;
+  }
+  const exact = ["contact", "nongame_contact"].includes(kind) ? Number(video.currentTime.toFixed(3)) : null;
+  const row = {
+    item_id: item.id, decision: kind, exact_contact_time_s: exact,
+    offset_from_approx_s: exact === null ? null : Number((exact - item.approx_time_s).toFixed(3)),
+    answered_at: new Date().toISOString()
+  };
+  state.pending = {
+    auditPath: resultPath, schema_version: 1, kind: "volleytag.exact-contact-results", queue: queuePath,
+    answers: { ...state.answers, [item.id]: row }, updated_at: row.answered_at
+  };
+  return save();
+}
+
+function seek(time) {
+  video.pause();
+  video.currentTime = Math.max(Number(timeline.min), Math.min(Number(timeline.max), time));
+}
+function back() {
+  if (state.phase === "done") loadItem(state.queue.length - 1);
+  else if (ready() && state.index > 0) loadItem(state.index - 1);
+}
+function setSpeed(rate) {
+  video.playbackRate = state.speed = rate;
+  $("#slow").setAttribute("aria-pressed", String(rate === .5));
+  $("#normal").setAttribute("aria-pressed", String(rate === 1));
+}
+
+video.onplay = () => { $("#play").textContent = "Ⅱ Пауза"; };
+video.onpause = () => { $("#play").textContent = "▶ Играть"; };
+video.onerror = () => {
+  if (ready() || state.phase === "loading") {
+    phase("error");
+    status("Видео недоступно. Проверь файл и перезагрузи страницу.", true);
+  }
+};
+video.ontimeupdate = () => {
+  if (!ready()) return;
+  const end = Number(timeline.max);
+  if (video.currentTime >= end) {
+    video.pause();
+    if (video.currentTime > end) video.currentTime = end;
+  }
+  $("#time").textContent = clock(video.currentTime);
+  timeline.value = video.currentTime;
+};
+timeline.oninput = () => { if (ready()) seek(Number(timeline.value)); };
+$("#slow").onclick = () => setSpeed(.5);
+$("#normal").onclick = () => setSpeed(1);
+$("#prevFrame").onclick = () => seek(video.currentTime - 1 / fps());
+$("#nextFrame").onclick = () => seek(video.currentTime + 1 / fps());
+$("#play").onclick = () => video.paused ? play() : video.pause();
+$("#replay").onclick = () => { seek(current().window_start_s); play(); };
+$("#retry").onclick = save;
+$("#back").onclick = back;
+$("#resume").onclick = () => resume();
+for (const [kind, button] of Object.entries(buttons)) {
+  button.onclick = event => { if (event.detail < 2) return answer(kind); };
+}
+const shortcuts = { Space: "#play", ArrowLeft: "#prevFrame", ArrowRight: "#nextFrame", KeyR: "#replay", Backspace: "#back" };
+document.addEventListener("keydown", event => {
+  if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
+  const selector = shortcuts[event.code] || decisions[event.code]?.[0];
+  if (!selector) return;
+  event.preventDefault();
+  if (event.repeat && !event.code.startsWith("Arrow")) return;
+  if (!$(selector).disabled) $(selector).click();
+});
+window.addEventListener("beforeunload", event => {
+  if (state.phase === "saving") { event.preventDefault(); event.returnValue = true; }
+});
+
+async function init() {
+  phase("loading");
+  try {
+    if (!queuePath.endsWith(".json") || !resultPath.endsWith(".json") || resultPath === queuePath) {
+      throw new Error("Укажи разные файлы JSON для очереди и ответов");
+    }
+    state.queue = validateQueue(await readFile(queuePath));
+    state.answers = await readAnswers();
+    status("Ответы сохраняются автоматически");
+    resume();
+  } catch (error) {
+    phase("error");
+    status("Не удалось открыть задание. " + error.message, true);
+  }
+}
+init();
