@@ -39,10 +39,17 @@ def title_mask(frame: np.ndarray) -> np.ndarray:
     return white[10:75, 20:145]
 
 
-def purple_runs(video: str, fps: int = 2, threshold: float = .35) -> tuple[list[dict], float]:
+def purple_runs(video: str, fps: int = 2, threshold: float = .35, *,
+                start_s: float = 0, end_s: float | None = None) -> tuple[list[dict], float]:
+    """Return bumper timestamps relative to the requested clip and its duration."""
+    if start_s < 0 or (end_s is not None and end_s <= start_s):
+        raise ValueError("invalid replay scan interval")
     width, height = 160, 90
+    bounds = ["-ss", str(start_s)] if start_s else []
+    if end_s is not None:
+        bounds.extend(["-t", str(end_s - start_s)])
     command = [
-        "ffmpeg", "-v", "error", "-i", video,
+        "ffmpeg", "-v", "error", *bounds, "-i", video,
         "-vf", f"fps={fps},scale={width}:{height},format=bgr24",
         "-f", "rawvideo", "-pix_fmt", "bgr24", "pipe:1",
     ]

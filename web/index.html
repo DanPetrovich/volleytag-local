@@ -40,6 +40,17 @@
         <label class="file-button">Другое видео<input id="videoFile" type="file" accept="video/*"></label>
       </div>
 
+      <section id="assist" class="assist card" aria-label="Подсказки по розыгрышам" hidden>
+        <div class="assist-heading">
+          <strong id="assistTitle">Возможные розыгрыши</strong>
+          <button type="button" class="ghost" id="assistPrev">← Назад</button>
+          <button type="button" class="ghost" id="assistNext">Дальше →</button>
+          <button type="button" class="ghost" id="assistSpeed" aria-pressed="false">Паузы ×2,5</button>
+        </div>
+        <div id="assistRail" class="assist-rail"></div>
+        <small id="assistInfo"></small>
+      </section>
+
       <div class="voice-bar card" id="voiceBar">
         <div class="voice-indicator" id="voiceIndicator"></div>
         <div><b id="voiceTitle">Удерживай пробел и говори</b><small id="voiceText">Например: «атака, забил, выиграли»</small></div>
@@ -165,5 +176,6 @@
   <div class="toast" id="toast" role="status"></div>
   <script src="/config.local.js"></script>
   <script src="app.js"></script>
+  <script src="rally-assist.js"></script>
 </body>
 </html>

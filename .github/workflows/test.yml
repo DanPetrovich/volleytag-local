@@ -24,3 +24,9 @@ jobs:
         run: python -m unittest discover -s vision/tests -p 'test_*.py' -v
       - name: Run evaluation schema checks
         run: node vision/tests/test_evaluation_schema.js
+      - name: Run manual tagger checks
+        run: node vision/tests/test_manual_tagger.js
+      - name: Run rally timeline checks
+        run: node vision/tests/test_rally_timeline.js
+      - name: Check optional playback suggestions
+        run: node vision/tests/test_rally_playback.js

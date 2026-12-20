@@ -1,10 +1,14 @@
 const video = document.querySelector('#video');
 const els = Object.fromEntries([...document.querySelectorAll('[id]')].map(el => [el.id, el]));
 const pageParams = new URLSearchParams(location.search);
-const matchSlug = (pageParams.get('match') || '').replace(/[^a-z0-9_-]/gi, '').slice(0, 80);
+const matchName = pageParams.get('match') || '';
+const legacySlug = matchName.replace(/[^a-z0-9_-]/gi, '').slice(0, 80);
+// Preserve all unambiguous old keys. '~' never occurred in a legacy slug.
+const matchSlug = matchName === legacySlug ? legacySlug : '~' + encodeURIComponent(matchName);
 const STORAGE_KEY = matchSlug ? `volleytag-51-events-v2:${matchSlug}` : 'volleytag-51-events-v2';
 const SETTINGS_KEY = matchSlug ? `volleytag-51-settings-v2:${matchSlug}` : 'volleytag-51-settings-v2';
 const SHEETS_KEY = 'volleytag-sheets-settings-v1';
+const MATCH_DETAILS_KEY = matchSlug ? `${SHEETS_KEY}:${matchSlug}` : SHEETS_KEY;
 const MATCH_ID_KEY = matchSlug ? `volleytag-current-match-id-v1:${matchSlug}` : 'volleytag-current-match-id-v1';
 
 const labels = {
@@ -20,10 +24,9 @@ let objectUrl = null;
 let toastTimer = null;
 let voiceHoldTimer = null;
 let voiceHoldStarted = false;
-let voiceTimestamp = 0;
+let sessionRevision = 0;
 let mediaRecorder = null;
 let microphoneStream = null;
-let audioChunks = [];
 let recordingStartPending = false;
 let videoMutedBeforeVoice = false;
 let videoMuteChangedForVoice = false;
@@ -51,9 +54,14 @@ function save() {
 }
 
 function saveSheetsSettings() {
-  localStorage.setItem(SHEETS_KEY, JSON.stringify({
+  const details = {
     date: els.matchDate.value, competition: els.competition.value.trim(), opponent: els.opponent.value.trim(),
-    sets: els.setsPlayed.value, endpoint: els.sheetsEndpoint.value.trim(), token: els.sheetsToken.value
+    sets: els.setsPlayed.value
+  };
+  if (matchSlug) localStorage.setItem(MATCH_DETAILS_KEY, JSON.stringify(details));
+  localStorage.setItem(SHEETS_KEY, JSON.stringify({
+    ...(matchSlug ? loadJson(SHEETS_KEY, {}) : details),
+    endpoint: els.sheetsEndpoint.value.trim(), token: els.sheetsToken.value
   }));
 }
 
@@ -67,6 +75,9 @@ async function sendToSheets() {
   const endpoint = els.sheetsEndpoint.value.trim();
   const token = els.sheetsToken.value;
   if (!events.length) return showToast('Сначала разметь хотя бы одно действие');
+  if (events.some(e => e.player !== (Number(els.playerNumber.value) || 51))) {
+    return showToast('Проверь номер игрока. В таблицу отправляются действия одного игрока.');
+  }
   if (!endpoint || !token) return showToast('Добавь URL и ключ подключения');
   if (!els.matchDate.value || !els.opponent.value.trim()) return showToast('Укажи дату и соперника');
   saveSheetsSettings();
@@ -81,8 +92,8 @@ async function sendToSheets() {
           player: Number(els.playerNumber.value) || 51 }, events
       })
     });
-    els.sheetsHint.textContent = 'Запрос отправлен. Матч появится на листах «Матчи» и «События».';
-    showToast('Матч отправлен в Google Sheets');
+    els.sheetsHint.textContent = 'Браузер не видит ответ Google Sheets. Проверь матч на листах «Матчи» и «События».';
+    showToast('Запрос отправлен, запись не подтверждена');
   } catch {
     els.sheetsHint.textContent = 'Не удалось отправить. Проверь URL веб-приложения и интернет.';
     showToast('Ошибка отправки в таблицу');
@@ -107,18 +118,24 @@ function seekBy(seconds) {
   video.currentTime = Math.min(video.duration, Math.max(0, video.currentTime + seconds));
 }
 
+function eventContext() {
+  return {
+    player: Number(els.playerNumber.value) || 51, set: Number(els.setNumber.value),
+    score: els.score.value.trim(), note: els.note.value.trim()
+  };
+}
+
 function addEvent(action, result, meta = {}) {
   const event = {
-    id: crypto.randomUUID(), player: Number(els.playerNumber.value) || 51,
+    id: crypto.randomUUID(), ...(meta.context ?? eventContext()), action, result,
     timestamp: Number((meta.timestamp ?? video.currentTime).toFixed(2)),
-    set: Number(els.setNumber.value), score: els.score.value.trim(), action, result,
     detail: meta.detail || null, rallyOutcome: meta.rallyOutcome || null,
     transcript: meta.transcript || null, source: meta.source || 'manual',
-    note: els.note.value.trim(), createdAt: new Date().toISOString()
+    createdAt: new Date().toISOString()
   };
   events.push(event);
   if (els.pauseAfterTag.checked && meta.source !== 'voice') video.pause();
-  els.note.value = '';
+  if (els.note.value.trim() === event.note) els.note.value = '';
   save();
   render();
   showToast(`${labels[action].label}: ${labels[action][result]}`);
@@ -135,23 +152,31 @@ async function startVoiceRecording() {
     setVoiceState('', 'Запись голоса недоступна', 'Открой разметчик в Chrome, Safari или Яндекс Браузере');
     return;
   }
+  const meta = {
+    timestamp: Math.max(0, video.currentTime - (Number(els.voiceOffset.value) || 0)),
+    context: eventContext(), revision: sessionRevision
+  };
   recordingStartPending = true;
   try {
     microphoneStream ||= await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
     });
-    if (!voiceHoldStarted) return;
-    audioChunks = [];
+    if (!voiceHoldStarted) {
+      releaseMicrophone();
+      return;
+    }
+    const audioChunks = [];
     const preferredType = ['audio/webm;codecs=opus', 'audio/mp4'].find(type => MediaRecorder.isTypeSupported(type)) || '';
     mediaRecorder = new MediaRecorder(microphoneStream, preferredType ? { mimeType: preferredType } : undefined);
     mediaRecorder.ondataavailable = event => { if (event.data.size) audioChunks.push(event.data); };
     videoMutedBeforeVoice = video.muted;
     video.muted = true;
     videoMuteChangedForVoice = true;
+    const mimeType = mediaRecorder.mimeType || 'audio/webm';
     mediaRecorder.onstop = () => {
       video.muted = videoMutedBeforeVoice;
       videoMuteChangedForVoice = false;
-      sendVoiceAudio();
+      sendVoiceAudio(new Blob(audioChunks, { type: mimeType }), meta);
     };
     mediaRecorder.start();
     setVoiceState('listening', 'Слушаю…', 'Говори, пока удерживаешь пробел');
@@ -170,21 +195,43 @@ function stopVoiceRecording() {
   else if (!recordingStartPending) setVoiceState('', 'Ничего не записалось', 'Зажми пробел чуть дольше и говори');
 }
 
-async function sendVoiceAudio() {
-  const blob = new Blob(audioChunks, { type: mediaRecorder?.mimeType || 'audio/webm' });
+function releaseMicrophone() {
+  microphoneStream?.getTracks().forEach(track => track.stop());
+  microphoneStream = null;
+}
+
+function cancelVoice() {
+  clearTimeout(voiceHoldTimer);
+  voiceHoldTimer = null;
+  voiceHoldStarted = false;
+  if (mediaRecorder?.state === 'recording') {
+    mediaRecorder.onstop = null;
+    mediaRecorder.stop();
+    if (videoMuteChangedForVoice) video.muted = videoMutedBeforeVoice;
+    videoMuteChangedForVoice = false;
+    setVoiceState('', 'Запись отменена', 'Удерживай пробел в окне разметки');
+  }
+  releaseMicrophone();
+}
+
+window.addEventListener('blur', cancelVoice);
+window.addEventListener('pagehide', cancelVoice);
+
+async function sendVoiceAudio(blob, meta) {
   if (blob.size < 500) return setVoiceState('', 'Запись слишком короткая', 'Зажми пробел и произнеси действие');
   setVoiceState('processing', 'Распознаю и разбираю…', 'Отправляю короткую запись в Groq');
   try {
     const response = await fetch('/api/transcribe-voice', { method: 'POST', headers: { 'Content-Type': blob.type }, body: blob });
     const data = await response.json();
     if (!response.ok || !data.ok) throw new Error(data.error || 'Не удалось разобрать команду');
+    if (meta.revision !== sessionRevision) throw new Error('Разметка уже заменена или очищена');
     const transcript = data.transcript;
     const parsed = data.event;
-    if (!parsed.action || !parsed.result || !labels[parsed.action]?.[parsed.result]) {
+    if (!validResult(parsed.action, parsed.result)) {
       throw new Error(`Не понял «${transcript}». Ответ модели: ${parsed.action || 'нет действия'} / ${parsed.result || 'нет результата'}`);
     }
     addEvent(parsed.action, parsed.result, {
-      timestamp: Math.max(0, voiceTimestamp - (Number(els.voiceOffset.value) || 0)),
+      timestamp: meta.timestamp, context: meta.context,
       detail: parsed.detail, rallyOutcome: parsed.rallyOutcome, transcript, source: 'voice'
     });
     const outcome = parsed.rallyOutcome === 'won' ? ' · выиграли' : parsed.rallyOutcome === 'lost' ? ' · проиграли' : '';
@@ -280,6 +327,25 @@ function exportCsv() {
   download(`volleyball-${els.playerNumber.value || 51}-events.csv`, '\ufeff' + [header, ...rows].map(row => row.map(csvCell).join(',')).join('\n'), 'text/csv;charset=utf-8');
 }
 
+function validResult(action, result) {
+  return typeof action === 'string' && Object.hasOwn(labels, action) &&
+    typeof result === 'string' && result !== 'label' && Object.hasOwn(labels[action], result);
+}
+
+function validBackup(data) {
+  if (!Array.isArray(data?.events) || !data.events.length) return false;
+  const ids = new Set();
+  for (const row of data.events) {
+    if (!row || typeof row.id !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(row.id) || ids.has(row.id) ||
+        !validResult(row.action, row.result) || !Number.isFinite(row.timestamp) || row.timestamp < 0 ||
+        [row.note, row.score].some(text => text != null && typeof text !== 'string') ||
+        !Number.isInteger(row.set) || row.set < 1 || row.set > 5 ||
+        !Number.isInteger(row.player) || row.player < 0 || row.player > 999) return false;
+    ids.add(row.id);
+  }
+  return true;
+}
+
 document.querySelectorAll('[data-action]').forEach(button => button.addEventListener('click', () => addEvent(button.dataset.action, button.dataset.result)));
 document.querySelectorAll('[data-seek]').forEach(button => button.addEventListener('click', () => seekBy(Number(button.dataset.seek))));
 
@@ -349,18 +415,36 @@ els.eventLog.addEventListener('click', event => {
 els.undoButton.addEventListener('click', undo);
 els.exportCsv.addEventListener('click', exportCsv);
 els.sendToSheets.addEventListener('click', sendToSheets);
-els.exportJson.addEventListener('click', () => download(`volleyball-${els.playerNumber.value || 51}-backup.json`, JSON.stringify({ version: 1, player: Number(els.playerNumber.value) || 51, exportedAt: new Date().toISOString(), events }, null, 2), 'application/json'));
+els.exportJson.addEventListener('click', () => download(`volleyball-${els.playerNumber.value || 51}-backup.json`, JSON.stringify({
+  version: 1, player: Number(els.playerNumber.value) || 51, matchId: localStorage.getItem(MATCH_ID_KEY),
+  exportedAt: new Date().toISOString(), events
+}, null, 2), 'application/json'));
 els.importJson.addEventListener('change', async event => {
   const file = event.target.files[0]; if (!file) return;
   try {
     const data = JSON.parse(await file.text());
-    if (!Array.isArray(data.events)) throw new Error('Формат');
-    events = data.events; save(); render(); showToast(`Загружено событий: ${events.length}`);
-  } catch { showToast('Не удалось прочитать JSON'); }
-  event.target.value = '';
+    if (!validBackup(data)) return showToast('В копии нет событий или есть ошибки. Разметка сохранена.');
+    const activeId = localStorage.getItem(MATCH_ID_KEY);
+    const backupId = data.matchId ?? data.match_id;
+    const detach = Boolean(activeId || backupId) && activeId !== backupId;
+    const message = [
+      `Загрузить событий из копии: ${data.events.length}?`,
+      events.length && `Текущая разметка (${events.length}) будет заменена. Сначала сохрани её в JSON.`,
+      detach && 'Привязка к Google Sheets не совпадает. Следующая отправка создаст отдельный матч.'
+    ].filter(Boolean).join('\n');
+    if ((events.length || detach) && !confirm(message)) return;
+    // Commit the validated list before changing the live session or its Sheets ID.
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(data.events));
+    if (detach) localStorage.removeItem(MATCH_ID_KEY);
+    sessionRevision++;
+    events = data.events;
+    render(); showToast(`Загружено событий: ${events.length}`);
+  } catch { showToast('Не удалось загрузить копию JSON'); }
+  finally { event.target.value = ''; }
 });
 els.clearAll.addEventListener('click', () => {
   if (!events.length || !confirm(`Удалить все события (${events.length})? Сначала можно скачать резервную копию JSON.`)) return;
+  sessionRevision++;
   events = []; localStorage.removeItem(MATCH_ID_KEY); save(); render(); showToast('Разметка очищена · начат новый матч');
 });
 [els.playerNumber, els.setNumber, els.pauseAfterTag, els.voiceOffset].forEach(el => el.addEventListener('change', () => { save(); render(); }));
@@ -369,25 +453,30 @@ els.clearAll.addEventListener('click', () => {
 
 document.addEventListener('keydown', event => {
   const typing = ['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName);
-  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'z') { event.preventDefault(); undo(); return; }
   if (typing) return;
+  if (event.metaKey || event.ctrlKey || event.altKey) {
+    if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.code === 'KeyZ') {
+      event.preventDefault(); if (!event.repeat) undo();
+    }
+    return;
+  }
   if (event.code === 'Space') {
     event.preventDefault();
-    if (event.repeat || voiceHoldTimer || voiceHoldStarted) return;
+    if (event.repeat || voiceHoldTimer || voiceHoldStarted || recordingStartPending) return;
     voiceHoldTimer = setTimeout(() => {
       voiceHoldTimer = null; voiceHoldStarted = true;
-      voiceTimestamp = video.currentTime;
       startVoiceRecording();
     }, 180);
     return;
   }
   if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') { event.preventDefault(); seekBy(event.key === 'ArrowLeft' ? -5 : 5); return; }
-  const button = document.querySelector(`[data-key="${event.key.toUpperCase()}"]`);
+  if (event.repeat || !/^Key[A-Z]$/.test(event.code)) return;
+  const button = document.querySelector(`[data-key="${event.code.slice(3)}"]`);
   if (button) { event.preventDefault(); button.click(); button.classList.add('flash'); setTimeout(() => button.classList.remove('flash'), 150); }
 });
 
 document.addEventListener('keyup', event => {
-  if (event.code !== 'Space' || ['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName)) return;
+  if (event.code !== 'Space' || (!voiceHoldTimer && !voiceHoldStarted)) return;
   event.preventDefault();
   if (voiceHoldTimer) {
     clearTimeout(voiceHoldTimer); voiceHoldTimer = null;
@@ -410,17 +499,37 @@ if (settings.set) els.setNumber.value = settings.set;
 if (typeof settings.pause === 'boolean') els.pauseAfterTag.checked = settings.pause;
 if (settings.voiceOffset != null) els.voiceOffset.value = settings.voiceOffset;
 const sheetsSettings = loadJson(SHEETS_KEY, {});
+const matchDetails = loadJson(MATCH_DETAILS_KEY, {});
 const localConfig = window.VOLLEYTAG_CONFIG || {};
-els.matchDate.value = pageParams.get('date') || sheetsSettings.date || new Date().toISOString().slice(0, 10);
-els.competition.value = pageParams.get('competition') || sheetsSettings.competition || '';
-els.opponent.value = pageParams.get('opponent') || sheetsSettings.opponent || '';
-els.setsPlayed.value = pageParams.get('sets') || sheetsSettings.sets || 3;
+function restoreMatchDetails() {
+  els.matchDate.value = matchDetails.date || new Date().toISOString().slice(0, 10);
+  els.competition.value = matchDetails.competition || '';
+  els.opponent.value = matchDetails.opponent || '';
+  els.setsPlayed.value = matchDetails.sets || 3;
+  applyQueryMetadata();
+}
+restoreMatchDetails();
 els.sheetsEndpoint.value = sheetsSettings.endpoint || localConfig.endpoint || '';
 els.sheetsToken.value = sheetsSettings.token || localConfig.token || '';
-applyQueryMetadata();
-loadVideoFromQuery();
+if (matchSlug !== legacySlug && !localStorage.getItem(STORAGE_KEY) &&
+    localStorage.getItem('volleytag-51-events-v2' + (legacySlug ? ':' + legacySlug : ''))) {
+  els.sheetsHint.textContent = `Старая версия могла объединить несколько матчей. Проверь прежнюю разметку ${legacySlug ? 'с ?match=' + legacySlug : 'без параметра match'} и перенеси её через JSON.`;
+}
 render();
+// Legacy local configuration can preload a default match on DOMContentLoaded.
+// Restore the explicit session after that callback, before loading suggestions.
+window.addEventListener('DOMContentLoaded', () => {
+  if (matchSlug) {
+    restoreMatchDetails();
+    if (!pageParams.has('video') && video.src && !objectUrl) {
+      video.removeAttribute('src');
+      video.load();
+      els.videoEmpty.hidden = false;
+    }
+  }
+  if (!objectUrl) loadVideoFromQuery();
+});
 window.addEventListener('pageshow', () => {
   applyQueryMetadata();
-  loadVideoFromQuery();
+  if (!video.src) loadVideoFromQuery();
 });

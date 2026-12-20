@@ -13,10 +13,24 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 
-def robust_rows(values: np.ndarray) -> np.ndarray:
-    center = np.median(values, axis=0)
-    scale = 1.4826 * np.median(np.abs(values - center), axis=0)
-    return (values - center) / np.maximum(scale, 1e-4)
+def source_blocks(times: np.ndarray, step_s: float) -> list[slice]:
+    """Split the time axis before computing any neighbourhood or bridging gaps."""
+    if (step_s <= 0 or times.ndim != 1 or not len(times)
+            or not np.isfinite(times).all() or np.any(np.diff(times) < step_s - 1e-6)):
+        raise ValueError("invalid or unordered sample times")
+    cuts = [0, *(np.flatnonzero(np.diff(times) > step_s + 1e-6) + 1), len(times)]
+    return [slice(left, right) for left, right in zip(cuts, cuts[1:])]
+
+
+def source_context(times: np.ndarray, values: np.ndarray, radii: tuple[int, ...],
+                   step_s: float = 1.0) -> np.ndarray:
+    """Offline, label-free calibration per clip. Sparse ball columns can have zero MAD."""
+    if len(times) != len(values) or not np.isfinite(values).all():
+        raise ValueError("misaligned or non-finite features")
+    blocks = source_blocks(times, step_s)
+    normalized = StandardScaler().fit_transform(values.astype(np.float64)).clip(-5, 5)
+    widths = tuple(round(radius / step_s) for radius in radii)
+    return np.vstack([window_summary(normalized[block], widths) for block in blocks])
 
 
 def window_summary(values: np.ndarray, radii: tuple[int, ...]) -> np.ndarray:
@@ -34,6 +48,8 @@ def window_summary(values: np.ndarray, radii: tuple[int, ...]) -> np.ndarray:
 
 def load_source(spec: dict, radii: tuple[int, ...]) -> dict:
     queue = json.loads(Path(spec["queue"]).read_text())
+    if queue.get("frozen_tests_used") is not False or queue.get("split") == "frozen_eval":
+        raise ValueError("expected a non-frozen development queue")
     lookup = {row["id"]: row for row in queue["items"]}
     feature_paths = spec.get("feature_files") or [
         spec["r3d_features"], spec["motion_features"]
@@ -48,16 +64,14 @@ def load_source(spec: dict, radii: tuple[int, ...]) -> dict:
             raise ValueError(f"feature labels differ for {spec['name']}")
     items = [lookup[item_id] for item_id in item_ids]
     times = np.asarray([float(row["time_s"]) for row in items])
-    if np.any(np.diff(times) <= 0):
-        raise ValueError("sample times must be strictly increasing")
-    feature_groups = []
-    for array in arrays:
-        normalized = robust_rows(array["features"].astype(np.float64))
-        feature_groups.append(window_summary(normalized, radii))
+    if len(set(item_ids)) != len(item_ids) or not set(labels) <= {"active_play", "dead_ball"}:
+        raise ValueError("invalid cached items or labels")
+    step = float(queue["step_s"])
+    features = np.hstack([array["features"] for array in arrays])
     return {
         "name": spec["name"],
         "times": times,
-        "features": np.concatenate(feature_groups, axis=1),
+        "features": source_context(times, features, radii, step),
         "labels": labels == "active_play",
         "rallies": queue["rallies"],
         "step_s": float(queue["step_s"]),
@@ -89,6 +103,11 @@ def bridge_gaps(active: np.ndarray, maximum_gap: int) -> np.ndarray:
 def decode(times: np.ndarray, scores: np.ndarray, step_s: float, threshold: float,
            smoothing_radius: int, bridge_s: float, minimum_active_s: float,
            padding_s: float) -> list[dict]:
+    blocks = source_blocks(times, step_s)
+    if len(blocks) > 1:
+        return [row for block in blocks for row in decode(
+            times[block], scores[block], step_s, threshold, smoothing_radius,
+            bridge_s, minimum_active_s, padding_s)]
     active = smooth(scores, smoothing_radius) >= threshold
     active = bridge_gaps(active, int(round(bridge_s / step_s)))
     groups: list[list[int]] = []
@@ -217,7 +236,7 @@ def main() -> None:
         "schema_version": 1,
         "kind": "volleytag.long-context-rally-state-loso",
         "frozen_tests_used": False,
-        "protocol": "three-source leave-one-whole-source-out; per-source robust normalization; bidirectional long context",
+        "protocol": "development LOSO grid search; per-source clipped z-scores; gap-aware long context",
         "context_radii_s": list(radii),
         "search_space": {key: config[key] for key in (
             "logistic_c", "thresholds", "smoothing_radius_s", "bridge_s",

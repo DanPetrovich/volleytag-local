@@ -14,6 +14,11 @@ import numpy as np
 OFFSETS = (-3, -2, -1, 0, 1, 2)
 
 
+def motion_frame(frame: np.ndarray) -> np.ndarray:
+    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    return cv2.resize(gray, (96, 54), interpolation=cv2.INTER_AREA).astype(np.float32) / 255
+
+
 def motion_features(video: str, timestamp: float,
                     frame_cache: dict[tuple[str, float], np.ndarray] | None = None,
                     capture_cache: dict[str, cv2.VideoCapture] | None = None) -> np.ndarray | None:
@@ -29,10 +34,12 @@ def motion_features(video: str, timestamp: float,
             ok, frame = capture.read()
             if not ok:
                 return None
-            gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-            frame_cache[key] = (cv2.resize(gray, (96, 54), interpolation=cv2.INTER_AREA)
-                                .astype(np.float32) / 255)
+            frame_cache[key] = motion_frame(frame)
         frames.append(frame_cache[key])
+    return motion_features_from_frames(frames)
+
+
+def motion_features_from_frames(frames: list[np.ndarray]) -> np.ndarray:
     differences = np.asarray([np.abs(frames[index + 1] - frames[index])
                               for index in range(len(frames) - 1)])
     result = []

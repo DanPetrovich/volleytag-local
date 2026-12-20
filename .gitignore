@@ -13,6 +13,11 @@ vision/*.pt
 yolo*.pt
 models/
 *.npy
+*.npz
+*.pt
+*.pth
+*.safetensors
+*-rally-assist.json
 *.joblib
 __pycache__/
 *.py[cod]
