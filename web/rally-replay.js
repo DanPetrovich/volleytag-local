@@ -207,6 +207,8 @@ function tick() {
     const event = current.events.find(e => lastTime < e.mark.t && t >= e.mark.t);
     if (event && $("#auto").getAttribute("aria-pressed") === "true") {
       seek(event.mark.t);
+      // Seek clamps to the last displayable frame. Consume even a later sub-frame mark once.
+      lastTime = event.mark.t;
       hold = setTimeout(play, 1050);
       return;
     }
