@@ -48,6 +48,8 @@ vision/kaggle/**/output/
 *.mkv
 *.webm
 *-events.csv
+volleytag-set-*-decisions.csv
+draft.csv
 *-backup.json
 config.local.js
 .groq-key

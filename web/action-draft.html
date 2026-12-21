@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VolleyTag · Черновик действий</title>
+<style>
+:root {
+  color-scheme: dark; --bg: #0c111b; --panel: #151e2f; --line: #2b3a51;
+  --muted: #aab8cf; --lime: #afff48; --blue: #9acaff; --amber: #ffcd87;
+}
+* { box-sizing: border-box }
+body { margin: auto; max-width: 1540px; padding: 0 3vw 24px; background: var(--bg); color: #f0f4ff;
+  font: 14px/1.45 system-ui, sans-serif; font-variant-numeric: tabular-nums }
+header, .caption, .row, nav, .tools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap }
+header { padding: 16px 0 }
+h1, h2, p { margin: 0 }
+h1 { font-size: 21px; letter-spacing: -.5px }
+h1 span, #selected { color: var(--lime) }
+header b { color: var(--blue); background: #192c44; padding: 4px 10px; border-radius: 6px }
+p, small, time { color: var(--muted); font-size: 13px }
+header p { margin-left: auto }
+.stats, aside, section { background: var(--panel); border: 1px solid var(--line); border-radius: 14px }
+.stats { display: grid; grid-template-columns: repeat(4,1fr); margin-bottom: 20px; padding: 14px 0 }
+.stats div { padding: 0 20px; color: var(--muted); border-left: 1px solid var(--line) }
+.stats div:first-child { border: 0 }
+.stats strong { display: block; font-size: 25px; color: white; line-height: 1.25 }
+#review, .check, #error { color: var(--amber) }
+main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(415px, 39%); align-items: start; gap: 20px }
+.caption { justify-content: space-between; margin-bottom: 12px }
+h2 { font-size: 17px }
+video { display: block; width: 100%; aspect-ratio: 16/9; max-height: 51vh; background: #000; border-radius: 12px }
+.tools { margin: 12px 0 18px }
+button { font: inherit; font-weight: 600; color: inherit; background: #202c41; border: 1px solid var(--line);
+  border-radius: 8px; padding: 8px 12px; cursor: pointer }
+button:hover, button:focus-visible { border-color: var(--blue) }
+button[aria-pressed=true] { border-color: #79b641; background: #233621; color: var(--lime) }
+button:disabled { opacity: .4; pointer-events: none }
+select { display: block; width: calc(100% - 18px); margin: 0 9px 8px; padding: 6px; border-radius: 6px;
+  background: #101927; color: var(--muted); font: inherit; border: 1px solid var(--line) }
+select.changed { color: var(--lime); border-color: #79b641 }
+a { color: var(--blue) }
+#replay { background: var(--lime); color: #141d0a; margin-right: auto }
+section { padding: 16px 18px 8px }
+section p { margin: 4px 0 12px }
+.summary { display: grid; grid-template-columns: 80px 26px 1fr; gap: 8px; padding: 9px 0; border-top: 1px solid var(--line) }
+.summary strong { color: var(--blue) }
+aside { overflow: hidden }
+nav { gap: 5px; padding: 11px; border-bottom: 1px solid var(--line) }
+nav button { flex: auto; padding: 8px 6px; font-size: 13px }
+#list { overflow: auto; height: max(410px, calc(100dvh - 255px)); scrollbar-width: thin; scrollbar-color: #486084 transparent }
+article { padding: 8px; border-bottom: 1px solid var(--line) }
+article.current { background: #1d2c44; box-shadow: inset 3px 0 var(--blue) }
+article button { display: block; width: 100%; text-align: left; background: none; border-color: transparent; padding: 7px 9px }
+article small { display: block; font-weight: 400; margin-top: 3px; overflow-wrap: anywhere }
+.row { justify-content: space-between; gap: 5px }
+.row time { margin-right: auto; font-weight: 400 }
+article p { margin: 0 10px 6px }
+.event { border-top: 1px solid var(--line); border-radius: 4px; font-weight: 500 }
+.event time { color: var(--blue); margin-right: 10px }
+@media (max-width: 900px) {
+  main { grid-template-columns: 1fr; gap: 12px }
+  .viewer { display: contents }
+  section { grid-row: 3 }
+  .tools { margin-bottom: 2px }
+  header p { margin: 0 }
+  video { max-height: 35dvh }
+  #list { height: 40dvh }
+  .stats { margin-bottom: 12px }
+  .stats div { padding: 0 10px; font-size: 12px }
+  .stats strong { font-size: 20px }
+}
+@media (max-width: 500px) {
+  .stats { grid-template-columns: 1fr 1fr; gap: 8px 0; padding: 10px 0 }
+  .stats div:nth-child(odd) { border: none }
+  .stats strong { display: inline; margin-right: 6px; font-size: 16px }
+  nav { display: grid; grid-template-columns: 1fr 1fr; padding: 6px }
+  .tools { gap: 5px }
+  .tools button { padding: 8px; font-size: 13px }
+}
+</style>
+</head>
+<body>
+<header>
+  <h1><span>51</span> VolleyTag</h1><b>Черновик ИИ</b>
+  <p>Официальная статистика не меняется. Нажми на действие, чтобы посмотреть момент.</p>
+</header>
+<div class="stats">
+  <div><strong id="total"></strong>Розыгрышей</div>
+  <div><strong id="selected"></strong>В подборке</div>
+  <div><strong id="graded"></strong>Действий с оценкой</div>
+  <div><strong id="review"></strong>Розыгрышей на проверку</div>
+</div>
+<main>
+  <div class="viewer">
+    <div>
+      <div class="caption"><h2 id="title" aria-live="polite"></h2><time id="range"></time></div>
+      <video controls playsinline preload="metadata" aria-label="Исходная запись"></video>
+      <p id="error" role="status"></p>
+      <div class="tools">
+        <button id="replay">▶ С начала</button><button id="slow" aria-pressed="false">×0,5</button>
+        <button id="prev">← Назад</button><button id="next">Дальше →</button>
+      </div>
+    </div>
+    <section>
+      <h2>Предварительные оценки ИИ</h2>
+      <p>В одном розыгрыше может быть несколько действий. Спорные действия в сводку не входят.</p>
+      <div id="summary"></div>
+      <div class="tools">
+        <a id="short" href="review.mp4" hidden>Спорные моменты · MP4</a>
+        <a download href="draft.csv">Черновик CSV</a>
+        <button id="export" disabled>Мои решения · CSV</button>
+      </div>
+      <p id="saved" role="status"></p>
+    </section>
+  </div>
+  <aside><nav aria-label="Фильтр розыгрышей"></nav><div id="list"></div></aside>
+</main>
+<script id="draft" type="application/json">__VOLLEYTAG_DRAFT__</script>
+<script>
+"use strict";
+const $ = selector => document.querySelector(selector);
+const {video: source, items, set: setNumber} = JSON.parse($("#draft").textContent);
+const video = $("video"), list = $("#list");
+const actions = {reception: "Приём", attack: "Атака", serve: "Подача", block: "Блок", defense: "Защита", other: "Другое"};
+const results = {
+  reception: {perfect: "идеальный", positive: "позитивный", negative: "негативный", error: "ошибка"},
+  attack: {kill: "очко", in_play: "в игре", blocked: "в блок", error: "ошибка"},
+  serve: {ace: "эйс", out_of_system: "выбитый приём", in_play: "в игре", error: "ошибка"},
+  block: {point: "очко", touch: "касание", blockout: "блокаут"},
+  defense: {perfect: "довёл до связки", in_play: "поднял", error: "не поднял"}
+};
+function element(tag, text, style = "") {
+  const el = document.createElement(tag);
+  el.className = style;
+  el.textContent = text;
+  return el;
+}
+function clock(seconds) {
+  const tenths = Math.round(seconds * 10);
+  return Math.floor(tenths / 600) + ":" + String(Math.floor(tenths / 10) % 60).padStart(2, "0") + "," + tenths % 10;
+}
+const range = row => clock(row.start_s) + " – " + clock(row.end_s);
+const graded = items.flatMap(r => r.events).filter(e => e.status === "likely" && e.result);
+const groups = {
+  "Проверить": items.filter(r => r.review), "Подборка": items.filter(r => r.selected),
+  "Все": items, "Вне подборки": items.filter(r => !r.selected)
+};
+$("#total").textContent = items.length;
+$("#selected").textContent = groups["Подборка"].length;
+$("#review").textContent = groups["Проверить"].length;
+$("#short").hidden = !items.some(row => Number.isFinite(row.review_offset_s));
+$("#graded").textContent = graded.length;
+for (const [action, labels] of Object.entries(results)) {
+  const events = graded.filter(e => e.action === action);
+  const parts = Object.entries(labels).flatMap(([key, label]) => {
+    const n = events.filter(e => e.result === key).length;
+    return n ? [label + " " + n] : [];
+  });
+  const line = element("div", "", "summary");
+  line.append(element("b", actions[action]), element("strong", events.length), element("small", parts.join(" · ") || "—"));
+  $("#summary").append(line);
+}
+const choices = new Map();
+const storage = "volleytag-draft:" + location.pathname + ":" + items.map(r => r.id).join(",");
+const choiceKey = (row, event) => row.id + "@" + (event ? event.time_s : "manual");
+const inRally = (row, t) => Number.isFinite(t) && row.start_s <= t && t < row.end_s;
+function readChoice(row, event) {
+  const saved = choices.get(choiceKey(row, event));
+  if (!event && row.player_decision) return;
+  const value = event ? saved : saved?.value;
+  const time = event ? event.time_s : saved?.time;
+  if (typeof value !== "string") return;
+  if (!event && value === "no_touch") return {value, time: ""};
+  if (!inRally(row, time)) return;
+  if (event && value === "skip") return {value, time};
+  const [action, result] = value.split("/");
+  if (Object.hasOwn(results, action) && Object.hasOwn(results[action], result) && value === action + "/" + result) {
+    return {value, time};
+  }
+}
+function decisionRows() {
+  const rows = [];
+  for (const row of items) {
+    for (const e of row.events.length ? row.events : [null]) {
+      const choice = readChoice(row, e);
+      if (!choice) continue;
+      const [action, result] = choice.value.split("/");
+      rows.push([setNumber, 51, row.index, choice.time, action, result || "", "manual_review"]);
+    }
+  }
+  return rows;
+}
+function updateDecisions(save) {
+  const count = decisionRows().length;
+  $("#export").disabled = !count;
+  let message = "Твои решения сохраняются в этом браузере отдельно от оценок ИИ.";
+  try {
+    if (save) localStorage.setItem(storage, JSON.stringify([...choices]));
+  } catch {
+    message = "Настройки браузера не дают сохранить решения. Скачай CSV до закрытия страницы.";
+  }
+  $("#saved").textContent = "Выбрано решений — " + count + ". " + message;
+}
+try {
+  for (const [key, value] of JSON.parse(localStorage.getItem(storage) || "[]")) {
+    if (typeof key === "string") choices.set(key, value);
+  }
+} catch { /* The report also works in a file viewer without storage. */ }
+updateDecisions(false);
+$("#export").onclick = () => {
+  const rows = [["set", "player", "rally", "seconds", "action", "result", "source"], ...decisionRows()];
+  const content = rows.map(r => r.join(",")).join("\r\n");
+  const file = new Blob(["\ufeff" + content], {type: "text/csv;charset=utf-8"});
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(file);
+  link.download = "volleytag-set-" + setNumber + "-decisions.csv";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+};
+function grade(row, event, hint) {
+  const input = document.createElement("select"), key = choiceKey(row, event);
+  const guide = "Нажми на №" + row.index + ", поставь видео на паузу в момент касания и выбери оценку.";
+  input.setAttribute("aria-label", event ? "Твоя оценка на " + clock(event.time_s) : "Твоё решение по розыгрышу №" + row.index);
+  input.add(new Option("Твоё решение…", ""));
+  input.add(event ? new Option("Пропустить действие", "skip") : new Option("Нет касания", "no_touch"));
+  for (const [action, labels] of Object.entries(results)) {
+    for (const [code, label] of Object.entries(labels)) {
+      input.add(new Option(actions[action] + " · " + label, action + "/" + code));
+    }
+  }
+  function refresh(error = false) {
+    const choice = readChoice(row, event);
+    input.value = choice?.value || "";
+    input.classList.toggle("changed", Boolean(input.value));
+    if (hint) {
+      const stamp = Number.isFinite(choice?.time) ? "Твоя оценка на " + clock(choice.time) + ". " : "";
+      hint.textContent = stamp + (error ? "Изменение не сохранено. " + guide : choice ? "" : guide);
+      hint.classList.toggle("check", error);
+    }
+  }
+  refresh();
+  input.onchange = () => {
+    const value = input.value;
+    if (!value) choices.delete(key);
+    else if (event) choices.set(key, value);
+    else if (value === "no_touch") choices.set(key, {value});
+    else {
+      const time = video.currentTime;
+      if (rows[current] !== row || !inRally(row, time)) return refresh(true);
+      choices.set(key, {value, time});
+    }
+    refresh();
+    updateDecisions(true);
+  };
+  return input;
+}
+let rows, current;
+function openClip(index, event = null, play = true) {
+  video.pause();
+  current = index;
+  const row = rows[index];
+  $("#title").textContent = "Розыгрыш №" + row.index + (event ? " · " + actions[event.action] : "");
+  $("#range").textContent = range(row);
+  $("#prev").disabled = index === 0;
+  $("#next").disabled = index === rows.length - 1;
+  list.querySelector(".current")?.classList.remove("current");
+  const card = list.children[index];
+  card.classList.add("current");
+  if (card.offsetTop < list.offsetTop + list.scrollTop ||
+      card.offsetTop + card.offsetHeight > list.offsetTop + list.scrollTop + list.clientHeight) {
+    list.scrollTop = card.offsetTop - list.offsetTop;
+  }
+  video.currentTime = event ? Math.max(row.start_s, event.time_s - 1.5) : row.start_s;
+  if (play) video.play().catch(err => {
+    if (err.name !== "AbortError") $("#error").textContent = "Не удалось начать просмотр. Проверь исходное видео.";
+  });
+}
+video.ontimeupdate = () => {
+  const end = rows[current].end_s;
+  if (!video.paused && video.currentTime >= end) {
+    video.pause();
+    video.currentTime = end;
+  }
+};
+video.onerror = () => { $("#error").textContent = "Не удалось открыть исходную запись. Проверь её расположение."; };
+video.onplaying = () => { $("#error").textContent = ""; };
+$("#replay").onclick = () => openClip(current);
+$("#prev").onclick = () => openClip(current - 1);
+$("#next").onclick = () => openClip(current + 1);
+$("#slow").onclick = () => {
+  video.playbackRate = video.playbackRate === 1 ? .5 : 1;
+  $("#slow").setAttribute("aria-pressed", String(video.playbackRate === .5));
+};
+function makeCard(row, index) {
+  const card = element("article", "");
+  const heading = element("button", "№" + row.index, "row");
+  heading.append(element("time", range(row)), element("small", row.selected ? "В подборке" : "Вне подборки"));
+  heading.onclick = () => openClip(index);
+  card.append(heading);
+  if (row.player_decision) {
+    let text = row.player_decision.count_as_touch ? "Игрок решил засчитать касание." : "Игрок исключил касание.";
+    if (row.player_decision.successful_save === false) text += " Мяч упал, спасения нет.";
+    card.append(element("p", text, "check"));
+  }
+  if (row.review) {
+    const offset = Number.isFinite(row.review_offset_s) ? " · в коротком видео с " + clock(row.review_offset_s) : "";
+    card.append(element("p", "Нужна проверка" + offset, "check"));
+  }
+  for (const e of row.events) {
+    const label = results[e.action]?.[e.result] || "без оценки";
+    const button = element("button", actions[e.action] + " · " + label, "event");
+    button.prepend(element("time", clock(e.time_s)));
+    if (e.status === "check") button.append(element("b", " · спорно", "check"));
+    if (e.note) button.append(element("small", e.note));
+    button.onclick = () => openClip(index, e);
+    card.append(button, grade(row, e));
+  }
+  if (!row.events.length && !row.player_decision) {
+    const hint = element("p", "");
+    hint.setAttribute("role", "status");
+    card.append(element("p", "ИИ не отметил действий"), hint, grade(row, null, hint));
+  }
+  return card;
+}
+function show(name) {
+  rows = groups[name];
+  for (const button of $("nav").children) button.setAttribute("aria-pressed", String(button.textContent === name));
+  list.replaceChildren(...rows.map(makeCard));
+  list.scrollTop = 0;
+  openClip(0, null, false);
+}
+for (const [name, group] of Object.entries(groups)) {
+  const button = element("button", name);
+  button.disabled = !group.length;
+  button.onclick = () => show(name);
+  $("nav").append(button);
+}
+video.src = source;
+show(groups["Проверить"].length ? "Проверить" : "Все");
+</script>
+</body>
+</html>

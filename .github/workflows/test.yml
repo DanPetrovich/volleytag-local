@@ -34,3 +34,5 @@ jobs:
         run: node vision/tests/test_exact_contact_review.js
       - name: Check personal rally review
         run: node vision/tests/test_personal_rallies.js
+      - name: Check offline draft review
+        run: node vision/tests/test_action_draft.js
