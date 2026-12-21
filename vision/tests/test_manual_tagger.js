@@ -36,19 +36,25 @@ test("the sheet bridge preserves new roles and keeps the existing match column o
 // Run the actual event handlers without browser storage, a microphone, or network access.
 function session(match, storage = new Map(), overrides = {}) {
   const node = id => ({
-    id, value: "", currentTime: 0, classList: { add() {}, remove() {} },
+    id, value: "", currentTime: 0, classList: { add() {}, remove() {}, toggle() {} },
+    children: [], append(...nodes) { this.children.push(...nodes); },
+    replaceChildren(...nodes) { this.children = nodes; },
+    contains(el) { return this.children.includes(el); },
+    setAttribute(k,v) { this[k] = v; },
     addEventListener(type, handler) { this[type] = handler; }
   });
   const els = Object.fromEntries(ids.map(id => [id, node(id)]));
   const buttons = [...html.matchAll(/data-action="(\w+)" data-result="(\w+)"/g)]
     .map(([, action, result]) => ({...node(action), dataset: {action, result}}));
+  const tabs = [...html.matchAll(/data-tag-tab="(\w+)"/g)]
+    .map(([, tagTab]) => ({...node(tagTab), dataset: {tagTab}}));
   els.playerNumber.value = "51";
   els.setNumber.value = "1";
   els.voiceOffset.value = "2";
   const document = {
-    ...node("document"), activeElement: { tagName: "BODY" },
+    ...node("document"), activeElement: { tagName: "BODY" }, createElement: node,
     querySelector: s => els[s.slice(1)] || node(s),
-    querySelectorAll: s => s === "[id]" ? Object.values(els) : s === "[data-action]" ? buttons : []
+    querySelectorAll: s => s === "[id]" ? Object.values(els) : s === "[data-action]" ? buttons : s === "[data-tag-tab]" ? tabs : []
   };
   const localStorage = {
     getItem: key => storage.get(key) ?? null,
@@ -63,8 +69,22 @@ function session(match, storage = new Map(), overrides = {}) {
   run(scouting);
   run(app);
   const load = data => els.importJson.change({ target: { files: [{ text: async () => JSON.stringify(data) }] } });
-  return { context, document, els, run, load, storage, buttons };
+  return { context, document, els, run, load, storage, buttons, tabs };
 }
+
+test("the guide explains a tab or a focused grade without logging a contact", () => {
+  const s = session("guide");
+  const hint = () => s.els.tagGuide.children.find(el => el.className === "scout-hint")
+    .children.map(el => el.textContent).join(" ");
+  assert.match(hint(), /приём/i);
+  s.tabs.find(tab => tab.dataset.tagTab === "attack").click();
+  assert.match(hint(), /атак/i);
+  s.buttons.find(b => b.dataset.result === "blocked").focus();
+  assert.match(hint(), /блок/i);
+  s.buttons.find(b => b.dataset.action === "attack" && b.dataset.result === "positive").mouseenter();
+  assert.match(hint(), /контратак/i);
+  assert.equal(s.run("events.length"), 0);
+});
 
 test("the manual panel can record every supported grade, reload and export unchanged", async () => {
   const s = session("full");

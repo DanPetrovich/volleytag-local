@@ -83,6 +83,10 @@ aside { overflow: hidden; position: sticky; top: 10px; display: flex; flex-direc
 .heading button { padding: 4px 11px; font-size: 13px }
 #actions article, #outcome { padding: 10px 14px; border-top: 1px solid var(--line) }
 #actions .current { background: #192a3e; box-shadow: inset 3px 0 var(--ice) }
+#actionGuide { padding: 0 14px 8px; font-size: 13px; overflow-wrap: anywhere }
+#actionGuide summary { color: var(--ice); cursor: pointer; font-weight: 650; padding: 5px 0 }
+#actionGuide p, #actionGuide .scout-choice { margin: 4px 0 8px }
+#actionGuide span { color: var(--dim) }
 article p, #outcome p { margin-top: 5px; text-wrap: pretty }
 .row { gap: 5px 8px }
 .row b { margin-right: auto }

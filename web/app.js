@@ -330,7 +330,16 @@ function validBackup(data) {
   return true;
 }
 
-document.querySelectorAll('[data-action]').forEach(button => button.addEventListener('click', () => addEvent(button.dataset.action, button.dataset.result)));
+Scouting.showGuide(els.tagGuide, [{action: 'reception'}]);
+document.querySelectorAll('[data-action]').forEach(button => {
+  const {action, result} = button.dataset;
+  const explain = () => Scouting.showGuide(els.tagGuide, [{action, result}]);
+  button.addEventListener('focus', explain);
+  button.addEventListener('mouseenter', () => {
+    if (!els.tagGuide.contains(document.activeElement)) explain();
+  });
+  button.addEventListener('click', () => addEvent(action, result));
+});
 document.querySelectorAll('[data-seek]').forEach(button => button.addEventListener('click', () => seekBy(Number(button.dataset.seek))));
 
 els.playButton.addEventListener('click', () => video.paused ? video.play() : video.pause());
@@ -390,6 +399,7 @@ document.querySelectorAll('[data-tag-tab]').forEach(tab => tab.addEventListener(
     item.setAttribute('aria-pressed', String(item === tab));
   });
   document.querySelectorAll('.tag-group').forEach(group => { group.hidden = !group.classList.contains(tab.dataset.tagTab); });
+  Scouting.showGuide(els.tagGuide, [{action: tab.dataset.tagTab}]);
 }));
 
 els.eventLog.addEventListener('click', event => {
@@ -439,7 +449,7 @@ els.clearAll.addEventListener('click', () => {
   .forEach(el => el.addEventListener('change', saveSheetsSettings));
 
 document.addEventListener('keydown', event => {
-  const typing = ['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName);
+  const typing = ['INPUT','TEXTAREA','SELECT','SUMMARY'].includes(document.activeElement.tagName);
   if (typing) return;
   if (event.metaKey || event.ctrlKey || event.altKey) {
     if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.code === 'KeyZ') {
@@ -477,7 +487,7 @@ document.addEventListener('keyup', event => {
 });
 
 window.addEventListener('keydown', event => {
-  if (event.code === 'Space' && !['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName)) event.preventDefault();
+  if (event.code === 'Space' && !['INPUT','TEXTAREA','SELECT','SUMMARY'].includes(document.activeElement.tagName)) event.preventDefault();
 }, { passive: false });
 
 const settings = loadJson(SETTINGS_KEY, {});

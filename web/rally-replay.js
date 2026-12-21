@@ -101,7 +101,13 @@ async function save() {
     $("#retry").hidden = false;
   } finally { saving = false; }
 }
-function decision(key, kind, description) {
+function explainGrade(event) {
+  const value = event && (pending || answers)[ref(current, event)];
+  const [action, result] = (value || "").split("/");
+  const entry = result ? {action, result} : ["wrong_player", "skip"].includes(value) ? null : event;
+  Scouting.showGuide($("#actionGuide"), entry ? [entry] : []);
+}
+function decision(key, kind, description, event) {
   const select = node("select");
   select.setAttribute("aria-label",description);
   const add = (text,value) => select.add(new Option(text,value));
@@ -120,11 +126,13 @@ function decision(key, kind, description) {
   select.value = (pending || answers)[key] || "";
   select.disabled = Boolean(pending);
   select.classList.toggle("done",Boolean(select.value));
+  if (event) select.onfocus = () => explainGrade(event);
   select.onchange = () => {
     pending = {...answers};
     if (select.value) pending[key] = select.value;
     else delete pending[key];
     select.classList.toggle("done",Boolean(select.value));
+    if (event) explainGrade(event);
     save();
   };
   return select;
@@ -248,11 +256,11 @@ function renderDetails(row) {
     tick.style.left = 100 * (t - row.start_s) / (row.end_s - row.start_s) + "%";
     ticks.append(tick);
     const card = node("article"), line = node("div","","row");
-    const jump = button(exact(t),() => seek(t),"jump");
+    const jump = button(exact(t),() => { explainGrade(e); seek(t); },"jump");
     jump.title = "Остановить на этом кадре";
     line.append(jump, node("b",label(e) + (doubt ? " · Спорно" : ""),doubt ? "check":""),
-      button("▶ Повтор",() => seek(t - 1.6,true)),
-      decision(ref(row,e),"event","Проверить действие на " + exact(t)));
+      button("▶ Повтор",() => { explainGrade(e); seek(t - 1.6,true); }),
+      decision(ref(row,e),"event","Проверить действие на " + exact(t),e));
     card.append(line,node("p",e.note));
     events.append(card);
   }
@@ -298,6 +306,7 @@ function openRow(row, preview = false) {
   if (rect.bottom > box.bottom) list.scrollTop += rect.bottom - box.bottom;
   renderDetails(row);
   const event = relevant(row) || row.events[0];
+  explainGrade(event);
   if (preview) seek(event?.mark.t ?? row.start_s);
   else seek(row.start_s,true);
 }
@@ -360,7 +369,7 @@ $("#previous").onclick = () => move(-1);
 $("#next").onclick = () => move(1);
 document.addEventListener("keydown",event => {
   if (!current || event.altKey || event.ctrlKey || event.metaKey ||
-      event.target.matches("input,select,button")) return;
+      event.target.matches("input,select,button,summary")) return;
   const action = {" ":toggle, ArrowRight:() => move(1), ArrowLeft:() => move(-1)}[event.key];
   if (action) { event.preventDefault(); action(); }
 });

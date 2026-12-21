@@ -5,6 +5,26 @@ const {test} = require("node:test");
 const {merge, filters, readAnswers, revised, local} = require("../../web/replay-data.js");
 const scouting = require("../../web/scouting.js");
 
+test("the guide explains every available action and grade without inventing unknown ones", () => {
+  let count = 0;
+  for (const [action, results] of Object.entries(scouting.results)) {
+    assert.ok(scouting.explain(action), action);
+    for (const [result, label] of Object.entries(results)) {
+      const meaning = scouting.explain(action, result);
+      assert.ok(meaning && meaning !== label, action + "/" + result);
+      count++;
+    }
+  }
+  assert.equal(count, 43);
+  assert.match(scouting.explain("defense", "positive"), /свои смогли дать пас под удар/);
+  assert.match(scouting.explain("attack", "positive"), /Соперник.*не смог.*атаку/);
+  assert.match(scouting.explain("attack", "blocked"), /сразу взял очко.*подстраховали/);
+  assert.match(scouting.explain("reception", "limited"), /из-за линии трёх метров.*два направления/);
+  assert.equal(scouting.explain("other"), "");
+  assert.equal(scouting.explain("attack", "ace"), "");
+  assert.equal(scouting.explain("constructor", "name"), "");
+});
+
 const queue = "vision/runs/demo/replay.json";
 const saved = answers => ({kind: "volleytag.rally-replay-results", schema_version: 1, queue, answers});
 

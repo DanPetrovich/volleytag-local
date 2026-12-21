@@ -31,6 +31,10 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(415px, 39%); 
 h2 { font-size: 17px }
 video { display: block; width: 100%; aspect-ratio: 16/9; max-height: 51vh; background: #000; border-radius: 12px }
 .tools { margin: 12px 0 18px }
+#actionGuide { margin: 8px 0 14px; font-size: 13px; overflow-wrap: anywhere }
+#actionGuide summary { color: var(--blue); cursor: pointer; font-weight: 650; padding: 5px 0 }
+#actionGuide p, #actionGuide .scout-choice { margin: 4px 0 8px }
+#actionGuide span { color: var(--muted) }
 button { font: inherit; font-weight: 600; color: inherit; background: #202c41; border: 1px solid var(--line);
   border-radius: 8px; padding: 8px 12px; cursor: pointer }
 button:hover, button:focus-visible { border-color: var(--blue) }
@@ -101,6 +105,7 @@ article p { margin: 0 10px 6px }
         <button id="replay">▶ С начала</button><button id="slow" aria-pressed="false">×0,5</button>
         <button id="prev">← Назад</button><button id="next">Дальше →</button>
       </div>
+      <div id="actionGuide"></div>
     </div>
     <section>
       <h2>Предварительные оценки ИИ</h2>
@@ -221,6 +226,12 @@ $("#export").onclick = () => {
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 };
+function explainGrade(row, event) {
+  const choice = readChoice(row, event);
+  const [action, result] = (choice?.value || "").split("/");
+  const entry = result ? {action, result} : choice ? null : event;
+  Scouting.showGuide($("#actionGuide"), entry ? [entry] : []);
+}
 function grade(row, event, hint) {
   const input = document.createElement("select"), key = choiceKey(row, event);
   const guide = "Нажми на №" + row.index + ", поставь видео на паузу в момент касания и выбери оценку.";
@@ -243,6 +254,7 @@ function grade(row, event, hint) {
     }
   }
   refresh();
+  input.onfocus = () => explainGrade(row, event);
   input.onchange = () => {
     const value = input.value;
     if (!value) choices.delete(key);
@@ -254,6 +266,7 @@ function grade(row, event, hint) {
       choices.set(key, {value, time});
     }
     refresh();
+    explainGrade(row, event);
     updateDecisions(true);
   };
   return input;
@@ -263,6 +276,7 @@ function openClip(index, event = null, play = true) {
   video.pause();
   current = index;
   const row = rows[index];
+  explainGrade(row, event || row.events[0]);
   $("#title").textContent = "Розыгрыш №" + row.index + (event ? " · " + actions[event.action] : "");
   $("#range").textContent = range(row);
   $("#prev").disabled = index === 0;

@@ -68,8 +68,12 @@ video { display: block; width: 100%; height: 100%; background: #000; }
 .pause-toggle { flex-direction: row !important; align-items: center; padding-bottom: 10px; text-transform: none !important; letter-spacing: 0 !important; white-space: nowrap; font-size: 12px !important; }
 .pause-toggle input { height: auto; accent-color: var(--accent); }
 .tag-panel { padding: 10px; }
+#tagGuide { margin-top: 10px; font-size: 13px; overflow-wrap: anywhere; }
+#tagGuide summary { color: var(--blue); cursor: pointer; font-weight: 650; padding: 5px 0; }
+#tagGuide p, #tagGuide .scout-choice { margin: 4px 0 8px; }
+#tagGuide span, #tagGuide p { color: #b7c1d9; }
 @media (min-width: 1051px) and (min-height: 800px) {
-  .tag-panel { position: sticky; top: 82px; z-index: 5; }
+  .tag-panel { position: sticky; top: 82px; z-index: 5; max-height: calc(100dvh - 94px); overflow: auto; }
 }
 .tag-tabs { display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px; margin-bottom: 8px; }
 .tag-tabs button { min-width: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); color: #b7c1d9; padding: 8px 0; font-size: 11px; cursor: pointer; }

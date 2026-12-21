@@ -45,6 +45,26 @@ function openReport(storage = new Map(), configure = () => {}) {
   return { $, video, storage, decisions: () => JSON.parse(vm.runInContext("JSON.stringify(decisionRows())", sandbox)) };
 }
 
+test("the guide follows each contact, a saved correction and its undo", () => {
+  const { $, decisions } = openReport(new Map(), items => {
+    items[0].events.push({...items[0].events[0], time_s: 5, action: "defense", result: "positive"});
+  });
+  const hint = () => $("#actionGuide").children.find(el => el.className === "scout-hint")
+    .children.map(el => el.textContent).join(" ");
+  assert.match(hint(), /атак/i);
+  const input = $("#list").children[0].children.at(-1);
+  input.onfocus();
+  assert.match(hint(), /защит/i);
+  assert.deepEqual(decisions(), []);
+  input.value = "reception/limited";
+  input.onchange();
+  assert.match(hint(), /приём/i);
+  input.value = "";
+  input.onchange();
+  assert.match(hint(), /защит/i);
+  assert.deepEqual(decisions(), []);
+});
+
 test("filters and playback stay separate from the user's grades", () => {
   const { $, video, decisions } = openReport();
   assert.equal($("#graded").textContent, 1);
