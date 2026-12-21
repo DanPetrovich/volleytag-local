@@ -11,9 +11,9 @@ const labels = {
   uncertain: "Не уверен", bad_window: "Сбой нарезки"
 };
 const decisions = { yes: "player51_touch", no: "no_player51_touch", unsure: "uncertain", bad: "bad_window" };
-const filters = ["all", "confirmed", "selected"];
+const filters = ["all", "confirmed", "selected", "uncertain"];
 const state = { phase: "loading", items: [], rows: [], answers: {}, pending: null,
-  filter: "all", current: null, speed: 1, queue: null, reel: false };
+  filter: "all", current: null, speed: 1, queue: null, reel: false, visual: false };
 const answerOf = item => Object.hasOwn(state.answers, item.id) ? state.answers[item.id].decision : null;
 const index = () => state.rows.indexOf(state.current);
 const ready = () => state.phase === "ready";
@@ -81,6 +81,7 @@ function phase(name) {
   $("#next").disabled = !ready() || index() >= state.rows.length - 1;
   $("#confirmed").disabled = !ready() || !Number($("#numConfirmed").textContent);
   $("#selected").disabled = !ready() || blind || !Number($("#numSelected").textContent);
+  $("#uncertain").disabled = !ready() || $("#uncertain").hidden;
   $("#reel").disabled = !ready() || !canWatchReel();
   $("#retry").disabled = $("#retry").hidden = name !== "retry";
 }
@@ -92,13 +93,16 @@ function interval(item) {
 
 function render(filter) {
   const selected = blind ? [] : state.items.filter(row => row.selected);
+  const uncertain = state.visual ? state.items.filter(row => row.visual_estimate === "uncertain") : [];
   const confirmed = state.items.filter(row => answerOf(row) === "player51_touch");
-  const groups = { all: state.items, selected, confirmed };
+  const groups = { all: state.items, selected, uncertain, confirmed };
   state.filter = groups[filter].length ? filter : "all";
   state.rows = groups[state.filter];
   $("#selected").hidden = blind;
+  $("#uncertain").hidden = !uncertain.length;
   $("#reel").hidden = !canWatchReel();
   $("#numSelected").textContent = blind ? "" : selected.length;
+  $("#numUncertain").textContent = uncertain.length || "";
   $("#numAll").textContent = state.items.length;
   $("#numConfirmed").textContent = confirmed.length;
   for (const name of filters) $("#" + name).setAttribute("aria-pressed", String(state.filter === name));
@@ -106,8 +110,12 @@ function render(filter) {
   $("#progress").textContent = "Проверено " + checked + " из " + state.items.length;
   $("#meter").max = state.items.length;
   $("#meter").value = checked;
-  $("#mode").textContent = state.filter === "confirmed" ? "Подтверждено тобой" :
-    blind ? "Проверка без подсказок" : state.filter === "selected" ? "Возможные касания" : "Все фрагменты";
+  $("#mode").textContent = {
+    all: blind ? "Проверка без подсказок" : "Все фрагменты",
+    confirmed: "Подтверждено тобой",
+    selected: state.visual ? "Подборка ИИ" : "Возможные касания",
+    uncertain: "ИИ сомневается"
+  }[state.filter];
   $("#total").textContent = clock(Math.round(state.rows.reduce((s, r) => s + r.window_end_s - r.window_start_s, 0))) + " видео";
   $("#list").replaceChildren(...state.rows.map((item, i) => {
     const button = document.createElement("button");
@@ -314,9 +322,17 @@ async function init() {
     state.items = validate(queue);
     state.queue = JSON.stringify(queue);
     blind = blind || queue.mode === "audit";
+    state.visual = !blind && queue.selection_source === "visual_review";
     $("#warning").hidden = blind || queue.mode !== "experiment";
+    if (state.visual) {
+      $("#selected").title = "Возможные касания по оценке ИИ";
+      const mixed = state.items.some(row => row.selected && row.visual_estimate === "uncertain");
+      $("#warning").textContent = "ИИ отобрал фрагменты по кадрам и мог пропустить касания." +
+        (mixed ? " Спорные эпизоды тоже входят в подборку." : "");
+    }
     state.answers = await readAnswers();
-    show("all");
+    const view = params.get("view");
+    show(!blind && filters.includes(view) ? view : "all");
   } catch (error) {
     phase("error");
     status("Не удалось открыть подборку. " + error.message, true);

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Export an answered local review as a private reel of confirmed gameplay."""
+"""Export confirmed gameplay or explicitly request a private experimental preview."""
 
 import argparse
 import os
@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from personal_rallies import YES, check_video, local, read, report, summary
+from personal_rallies import KIND, YES, check_video, item, local, manifest, read, report, summary
 
 
 def confirmed(queue):
@@ -22,6 +22,25 @@ def confirmed(queue):
         raise ValueError("no confirmed contacts")
     for video in {r["video"] for r in items}:
         check_video(video)
+    return items
+
+
+def preview(queue):
+    """Keep proposals separate from answers. Never read or write an answers file here."""
+    local(queue, ".json")
+    data = read(queue)
+    if (data.get("kind") != KIND or data.get("schema_version") != 1
+            or data.get("mode") != "experiment" or data.get("player") != 51
+            or data.get("frozen_tests_used") is not False):
+        raise ValueError("expected a development forecast")
+    rows = manifest(data["items"], "experiment")["items"]
+    for row in rows:
+        check_video(row["video"])
+        if row["id"] != item(row["video"], row["window_start_s"], row["window_end_s"])["id"]:
+            raise ValueError("stale proposal")
+    items = [row for row in rows if row["selected"]]
+    if not items:
+        raise ValueError("no proposals selected")
     return items
 
 
@@ -51,8 +70,10 @@ def command(items, output):
     ]
 
 
-def export(queue, output):
-    items = confirmed(queue)
+def export(queue, output, additional=(), *, draft=False):
+    select = preview if draft else confirmed
+    items = [row for source in (queue, *additional) for row in select(source)]
+    manifest(items, "audit")  # Check for duplicate or overlapping clips across reviews.
     local(output, ".mp4")
     if output.exists():
         raise FileExistsError(output)
@@ -67,9 +88,14 @@ def export(queue, output):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("queue", type=Path)
+    parser.add_argument("--also", type=Path, action="append", default=[], metavar="REVIEW",
+                        help="append another queue of the same type in this order")
+    parser.add_argument("--preview", action="store_true",
+                        help="export selected proposals from experimental queues, ignoring all answers")
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
-    print(export(args.queue, args.output), args.output)
+    result = export(args.queue, args.output, args.also, draft=args.preview)
+    print("Unverified preview" if args.preview else "Confirmed", result, args.output)
 
 
 if __name__ == "__main__":

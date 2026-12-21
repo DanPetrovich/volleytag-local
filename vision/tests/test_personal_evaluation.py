@@ -50,6 +50,22 @@ class ExportTest(unittest.TestCase):
         self.assertEqual([cmd[i+1] for i, flag in enumerate(cmd) if flag == "-ss"], ["0", "4"])
         self.assertIn("concat=n=2:v=1:a=1", cmd[cmd.index("-filter_complex")+1])
 
+    def test_append_completed_reviews_only_once(self):
+        self.answer(pr.YES, pr.NO, pr.NO, pr.NO, pr.NO)
+        second = self.root / "more.json"
+        second.write_text(json.dumps(pr.manifest([self.rows[1]], "audit")))
+        key = self.rows[1]["id"]
+        (self.root / "more-answers.json").write_text(json.dumps(dict(
+            schema_version=1, kind=pr.KIND + "-results", queue=str(second),
+            answers={key: dict(item_id=key, decision=pr.YES)})))
+        with self.assertRaisesRegex(ValueError, "overlapping"):
+            reel.export(self.queue, self.output, [self.queue])
+        with patch.object(reel.subprocess, "run", side_effect=lambda cmd, check: Path(cmd[-1]).touch()) as run:
+            self.assertEqual(reel.export(self.queue, self.output, [second]), dict(cards=2, seconds=5))
+            cmd = run.call_args.args[0]
+            self.assertEqual([cmd[i+1] for i, flag in enumerate(cmd) if flag == "-i"],
+                             [r["video"] for r in self.rows[:2]])
+
     def test_no_partial_or_destructive_writes(self):
         self.answer(pr.YES)
         with self.assertRaisesRegex(ValueError, "complete"):

@@ -190,6 +190,70 @@ test("blind and audit queues do not expose ranking; experiment opens all with a 
   assert.equal(t.list.children.length, 2);
 });
 
+test("direct links open the requested list without bypassing a blind review", async () => {
+  const data = { selection_source: "visual_review",
+    items: items.map(r => ({ ...r, visual_estimate: r.selected ? "yes" : "uncertain" })) };
+  for (const [view, count] of [["selected", 2], ["uncertain", 1], ["confirmed", 3],
+                               ["selected&blind=1", 3], ["unknown", 3]]) {
+    const { list, writes } = await player({ data, query: search + "&view=" + view });
+    assert.equal(list.children.length, count);
+    assert.equal(writes.length, 0);
+  }
+});
+
+test("visual estimates filter independently of confirmed touches and the user's own doubts", async () => {
+  for (const include of [false, true]) {
+    const data = { selection_source: "visual_review", include_uncertain: include, items: [
+      { ...item("b", 20, include), visual_estimate: "uncertain" },
+      { ...item("a", 10, true), visual_estimate: "yes" },
+      { ...item("c", 30, false), visual_estimate: "no" }
+    ] };
+    const { $, video, list, writes } = await player({ data });
+    assert.equal(list.children.length, 3);
+    assert.match($("#warning").textContent, /ИИ/);
+    assert.equal($("#warning").textContent.includes("Спорные"), include);
+    assert.equal($("#uncertain").hidden, false);
+    assert.equal($("#numUncertain").textContent, 1);
+    assert.equal($("#confirmed").disabled, true);
+    $("#selected").click();
+    assert.match($("#mode").textContent, /ИИ/);
+    assert.equal(list.children.length, include ? 2 : 1);
+    assert.equal(writes.length, 0);
+    await $("#unsure").click();
+    $("#uncertain").click();
+    assert.equal(list.children.length, 1);
+    assert.equal(video.currentTime, 20);
+    assert.equal($("#unsure")["aria-pressed"], "false");
+    await $("#yes").click();
+    assert.equal($("#numUncertain").textContent, 1);
+    $("#confirmed").click();
+    assert.equal(list.children.length, 1);
+    assert.equal(video.currentTime, 20);
+    assert.equal($("#mode").textContent, "Подтверждено тобой");
+    assert.equal(writes.length, 2);
+  }
+});
+
+test("no visual filter or estimate count in blind, audit, ordinary or unambiguous queues", async () => {
+  const rows = items.map(r => ({ ...r, visual_estimate: r.selected ? "yes" : "uncertain" }));
+  const visual = { selection_source: "visual_review", items: rows };
+  for (const config of [{ query: search + "&blind=1", data: visual }, { data: { ...visual, mode: "audit" } },
+                        { data: { items: rows } }, { data: { ...visual, items: rows.filter(r => r.selected) } }]) {
+    const { $, list } = await player(config);
+    assert.equal($("#uncertain").hidden, true);
+    assert.equal($("#uncertain").disabled, true);
+    assert.equal($("#numUncertain").textContent, "");
+    $("#uncertain").click();
+    assert.equal(list.children.length, config.data.items.length);
+    if (config.query || config.data.mode === "audit") {
+      assert.equal($("#warning").hidden, true);
+      assert.equal($("#selected").hidden, true);
+      assert.equal($("#numSelected").textContent, "");
+      assert.equal($("#mode").textContent, "Проверка без подсказок");
+    }
+  }
+});
+
 test("blind reels require a complete review and play only confirmed touches across videos", async () => {
   const answer = (id, decision) => ({ item_id: id, decision, answered_at: new Date().toISOString() });
   const hits = { a: answer("a", "player51_touch"), c: answer("c", "player51_touch") };
