@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VolleyTag · Два просмотра</title>
+<style>
+:root { color-scheme: dark; --panel: #142031; --ink: #edf3fa; --dim: #acbbcd; --line: #2b3c52;
+  --lime: #c3f487; --ice: #acd5ff; --amber: #ffcd84 }
+* { box-sizing: border-box }
+body { margin: auto; max-width: 1540px; background: #0a111c; color: var(--ink);
+  font: 15px/1.45 system-ui, sans-serif; font-variant-numeric: tabular-nums; padding: 18px clamp(12px,3vw,48px) 36px }
+button, select { font: inherit; background: #1a293c; border-radius: 9px; color: inherit;
+  border: 1px solid #35485f; padding: 7px 11px; cursor: pointer; max-width:100% }
+button:hover:enabled, select:hover:enabled { border-color: var(--ice) }
+button:disabled, select:disabled { opacity: .48; cursor: default }
+button[aria-pressed=true], button.primary { color:#101c1d; background:var(--lime); border-color:var(--lime) }
+:focus-visible { outline: 2px solid var(--ice); outline-offset: 3px }
+header, nav, .line { display:flex; flex-wrap:wrap; gap:7px; align-items:center }
+header { gap:14px; margin-bottom:16px }
+a { color:var(--ice); text-underline-offset:4px }
+header b { color:#142330; background:var(--lime); font-size:19px; font-style:italic; padding:5px 10px; border-radius:9px }
+h1,h2,p { margin:0 }
+h1 { font-size:clamp(18px,2vw,25px); letter-spacing:-.03em }
+h2 { font-size:17px }
+p { margin: 6px 0 }
+.push { margin-left:auto }
+small, .muted, footer { font-size:13px; color:var(--dim) }
+.ice, summary { color:var(--ice) }
+.lime { color:var(--lime) }
+.gold, #error { color:var(--amber) }
+nav { margin:12px 0 6px }
+nav button, .line button { font-size:14px }
+#numbers { display:grid; grid-template-columns:repeat(4,1fr); gap:9px }
+.card, aside, section { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:13px 15px }
+.card strong { display:block; font-size:clamp(20px,2.1vw,30px); letter-spacing:-.04em }
+main { display:grid; grid-template-columns:minmax(0, 3fr) minmax(355px, 2fr); gap:14px;
+  margin:12px 0; align-items:start }
+#screen { position:relative; margin:9px 0; border-radius:10px; overflow:hidden; background:black; aspect-ratio:16/9 }
+video { width:100%; height:100%; display:block }
+#pin { position:absolute; border:3px solid var(--lime); box-shadow:0 0 0 2px #08112094;
+  width:7%; height:20%; border-radius:50%; transform:translate(-50%,-50%); pointer-events:none }
+#seek { min-width:70px; flex:1; accent-color:var(--lime) }
+.tools { margin:8px 0 }
+#list { position:relative; display:flex; flex-wrap:wrap; gap:5px; margin-top:9px; max-height:172px; overflow:auto }
+#list button { min-width:39px; font-size:14px; padding:6px; flex-shrink:0 }
+#list .flag:not([aria-pressed=true]) { border-color:#be8d49; color:var(--amber) }
+#list .done:not([aria-pressed=true]) { color:var(--lime); border-color:#5e8450 }
+#slots { margin-top:11px; display:grid; gap:10px }
+article { border-top:1px solid var(--line); padding-top:10px }
+.choice { display:flex; width:100%; align-items:center; text-align:left; gap:8px; margin:5px auto; font-size:14px }
+.choice span { min-width:62px; font-size:13px; color:var(--ice) }
+.choice small { margin-left:auto }
+article select { width:100%; margin-top:4px; font-size:14px }
+#evidence, #guide, footer { overflow-wrap:anywhere; font-size:14px }
+#evidence p, #guide span, #guide p { color:var(--dim) }
+summary { font-weight:600; cursor:pointer; padding:8px 0 }
+.scout-hint { margin-top:7px }
+.scout-group { margin-left:12px }
+.scout-choice { margin-bottom:5px }
+table { width:100%; border-collapse:collapse; text-align:right; font-size:14px }
+th,td { border-bottom:1px solid var(--line); padding:7px }
+th:first-child,td:first-child { text-align:left }
+details { margin-top:6px }
+.table { overflow:auto }
+#status, #error { font-size:14px }
+#error:not(:empty) { padding:8px 0 }
+@media (max-width: 920px) {
+ main { grid-template-columns:1fr } #numbers { grid-template-columns:repeat(2,1fr) }
+ header { gap:8px } nav button { padding:6px 8px } aside, section, .card { padding:10px }
+ #list { max-height:88px } #score { font-size:14px } #clock { font-size:12px }
+}
+</style>
+</head>
+<body>
+<header><b>51</b><h1 id="title"></h1><span class="muted" id="match"></span>
+  <select id="set" class="push" aria-label="Партия"><option value="0">Весь матч</option></select>
+  <a id="reel" href="highlights.mp4" hidden>Нарезка ИИ</a>
+  <button id="export">Скачать CSV</button></header>
+<div id="numbers"></div>
+<nav id="filters" aria-label="Подборки"></nav>
+<div class="line"><small id="duration"></small>
+  <button id="watch" disabled title="Секундомер ставится на паузу в другой вкладке. Время сохраняется вместе с решением.">Засечь время · 0:00</button>
+  <small class="push" id="status" role="status"></small></div>
+<div id="error" role="alert"></div>
+<main>
+<section>
+  <div class="line"><h2 id="rally"></h2><strong id="score" class="ice push"></strong></div>
+  <div id="screen"><video muted playsinline preload="metadata" aria-label="Видео розыгрыша"></video><div id="pin" hidden></div></div>
+  <div class="line"><button id="play" aria-label="Пуск или пауза">▶</button>
+    <input id="seek" type="range" min="0" max="1" step=".01" aria-label="Время видео">
+    <output id="clock"></output></div>
+  <div class="line tools"><button id="full">С начала</button><button id="slower">×0,5</button>
+    <button id="back">−0,1 с</button><button id="forward">+0,1 с</button><button id="loop">Повтор</button>
+    <button id="autoplay" class="push">Подряд</button></div>
+  <div class="line"><b id="position"></b><small>Оранжевый — сверить · ✓ решение сохранено</small></div>
+  <div id="list"></div>
+</section>
+<aside>
+  <div class="line"><button id="prev" aria-label="Предыдущий розыгрыш">←</button>
+    <button id="pending">К нерешённым</button><button class="primary push" id="next">Дальше →</button></div>
+  <p id="reason" class="gold"></p>
+  <small>Нажми на версию, чтобы посмотреть момент. Выбери решение в списке под ней. Каждое касание проверяется отдельно.</small>
+  <div id="slots"></div>
+  <details id="notes"><summary>Что увидели проверяющие</summary><div id="evidence"></div></details>
+  <div id="guide"></div>
+</aside>
+</main>
+<section><details id="audit" hidden><summary>Что нашли до чтения журнала</summary>
+  <div class="table"><table id="evidenceTable"></table></div>
+  <p id="coverage"></p>
+  <p class="muted">Здесь учтены все кандидаты, включая сомнения. Пары сопоставлены по времени внутри розыгрыша. Проверка ±2 с сравнивает время без поправки на задержку отметки. Совпадение с журналом само по себе не доказывает правильность оценки.</p>
+</details><details id="stats"><summary>Статистика по версиям</summary>
+  <div class="table"><table id="compare"></table></div></details>
+<p id="info" class="muted"></p><p id="warning" class="gold"></p></section>
+<footer><p>В «Участии и очках» проверь, где меняется факт участия или личное очко. Здесь учитываются и журнал, если он есть, и сомнительные касания.
+«С участием» включает розыгрыши, в которых хотя бы один просмотр нашёл касание.
+В «Касаниях» проверь участие, число действий, тип, сомнения и границы. В «Оценках» сравни качество одного и того же действия.
+«Касания» и «Оценки» составлены до сверки с журналом и могут пересекаться.</p>
+<p>Статистика сверху учитывает твои решения и уверенные действия первого просмотра в выбранных партиях.
+Неразличимые касания исключены. Журнал и обе исходные версии остаются без изменений.
+Счёт твоей команды указан первым. Пробел — пауза, стрелки — соседний розыгрыш.</p></footer>
+<script id="data" type="application/json">__PAIRED_REVIEW__</script>
+<script src="scouting.js"></script>
+<script src="paired-review.js"></script>
+</body></html>
