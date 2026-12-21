@@ -1,0 +1,85 @@
+:root {
+  color-scheme: dark;
+  --bg: #0c111b; --panel: #151c2b; --line: #324059; --text: #f0f4ff;
+  --muted: #aab8cf; --lime: #afff48; --blue: #84beff; --amber: #ffcd87;
+}
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15px system-ui, sans-serif; font-variant-numeric: tabular-nums }
+header, .caption, .progress, .transport, .scrub, .summary, .filters { display: flex; align-items: center; gap: 10px }
+header { height: 62px; padding: 0 22px; border-bottom: 1px solid var(--line); gap: 22px }
+header a { font-size: 21px; font-weight: 750; color: var(--text); text-decoration: none }
+header strong, #status, #yes kbd, [data-answer="player51_touch"] .tag { color: var(--lime) }
+h1, h2, p { margin: 0 }
+h1 { font-size: 17px; padding-left: 22px; border-left: 1px solid var(--line) }
+h2 { font-size: 21px }
+.progress { margin-left: auto; font-size: 14px; font-weight: 600 }
+progress { width: 116px; height: 8px; accent-color: var(--lime) }
+main { display: grid; grid-template-columns: minmax(0, 1fr) 390px }
+.viewer { padding: 18px 22px }
+.caption, .summary { justify-content: space-between }
+.caption { margin-bottom: 12px; flex-wrap: wrap }
+.caption span, p, .summary, .tag, .index { color: var(--muted) }
+video {
+  display: block; width: 100%; aspect-ratio: 16/9; max-height: max(230px, calc(100dvh - 273px));
+  border: 1px solid var(--line); border-radius: 12px; object-fit: contain; background: #000; cursor: pointer;
+}
+.scrub { margin: 12px 0; font-size: 14px }
+input { flex: 1; min-width: 40px; accent-color: var(--lime); cursor: pointer }
+button {
+  background: #212c40; color: inherit; border: 1px solid var(--line); border-radius: 9px;
+  padding: 10px 12px; font: 600 14px system-ui; cursor: pointer;
+}
+button:disabled { opacity: .48; cursor: default }
+button[aria-pressed=true] { border-color: #7bbb42; background: #233621; color: var(--lime) }
+button:enabled:hover, button:focus-visible { border-color: var(--blue) }
+.transport { flex-wrap: wrap; gap: 8px }
+#play { color: #141d0a; background: var(--lime); min-width: 105px }
+#reel { min-width: 154px }
+#replay { margin-left: auto }
+.keys { font-size: 13px; margin-top: 12px }
+aside { background: var(--panel); border-left: 1px solid var(--line); display: flex; flex-direction: column; height: calc(100dvh - 62px); min-height: 535px }
+.review { padding: 18px 18px 0 }
+.review p { font-size: 14px; line-height: 1.4; margin: 9px 0 14px }
+.answers { display: grid; grid-template-columns: 1fr 1fr; gap: 8px }
+.answers button { display: flex; align-items: center; gap: 9px }
+kbd { font: bold 14px system-ui; color: var(--blue) }
+#yes { border-color: #679b3e }
+#unsure kbd, [data-answer="uncertain"] .tag { color: var(--amber) }
+#status { overflow-wrap: anywhere; min-height: 20px; font-size: 13px }
+#status.error { color: #ffb59b }
+#retry { margin-bottom: 14px }
+nav { border-top: 1px solid var(--line); padding: 16px 14px; display: flex; flex-direction: column; min-height: 0; flex: 1 }
+.filters { gap: 5px }
+.filters button { flex: auto; padding: 8px 4px; font-size: 13px }
+.filters b { margin-left: 2px; font-variant-numeric: tabular-nums }
+#warning { color: var(--amber); font-size: 13px; margin: 10px 5px 0 }
+.summary { font-size: 13px; margin: 14px 5px 8px }
+#list { overflow-y: auto; scrollbar-color: var(--line) transparent; scrollbar-width: thin }
+#list button {
+  width: 100%; display: grid; grid-template-columns: 26px 1fr auto; align-items: center; gap: 8px;
+  text-align: left; background: transparent; padding: 11px 9px; font-variant-numeric: tabular-nums;
+  border-color: transparent; border-bottom-color: #253148; border-radius: 5px;
+}
+#list [aria-current=true] { background: #243650; box-shadow: inset 3px 0 var(--blue) }
+#list button:enabled:hover { background: #20304a }
+.index, .tag { font-weight: 500; font-size: 13px }
+@media (max-width: 930px) {
+  main { grid-template-columns: 1fr }
+  aside { border: none; height: auto; min-height: 0 }
+  #list { max-height: 45dvh }
+  .viewer { padding: 12px }
+  .keys { display: none }
+  header { gap: 10px; height: auto; padding: 12px; flex-wrap: wrap }
+  h1 { font-size: 15px; padding-left: 10px }
+  video { max-height: 48dvh }
+}
+@media (max-width: 540px) {
+  .progress { width: 100%; justify-content: space-between }
+  .transport { gap: 5px }
+  button { font-size: 13px; padding: 8px }
+  #play { min-width: 82px }
+  .review, nav { padding: 12px }
+  #replay { margin-left: 0 }
+  .filters button { font-size: 12px }
+}

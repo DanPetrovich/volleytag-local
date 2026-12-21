@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VolleyTag — мои розыгрыши</title>
+  <link rel="stylesheet" href="personal-rallies.css">
+</head>
+<body>
+  <header>
+    <a href="index.html"><strong>51</strong> VolleyTag</a>
+    <h1>Мои розыгрыши</h1>
+    <div class="progress"><span id="progress">Загрузка…</span><progress id="meter" aria-label="Проверено"></progress></div>
+  </header>
+  <main>
+    <section class="viewer" aria-label="Просмотр фрагмента">
+      <div class="caption"><h2 id="title">Фрагмент</h2><span id="interval"></span></div>
+      <video id="video" playsinline preload="auto" aria-label="Видео розыгрыша"></video>
+      <div class="scrub">
+        <time id="elapsed">0:00</time>
+        <input id="timeline" aria-label="Время внутри фрагмента" type="range" min="0" max="1" step="0.01" value="0" disabled>
+        <time id="duration">0:00</time>
+      </div>
+      <div class="transport">
+        <button id="prev" title="Предыдущий фрагмент (←)">← Назад</button>
+        <button id="play" title="Играть или приостановить (пробел)">▶ Играть</button>
+        <button id="next" title="Следующий фрагмент (→)">Дальше →</button>
+        <button id="reel" aria-pressed="false" title="С первого фрагмента в списке, без записи ответов" hidden>Смотреть подряд</button>
+        <button id="replay" title="Смотреть сначала (R)">↻ Повтор</button>
+        <button id="slow" aria-pressed="false" title="Половинная скорость">×0,5</button>
+      </div>
+      <p class="keys">Пробел — пауза и пуск · ← → — сменить фрагмент · R — повторить</p>
+    </section>
+    <aside>
+      <section class="review">
+        <h2>№51 касался мяча?</h2>
+        <p>Считай любое касание в игре, в том числе подачу за кадром, если её видно по контексту. Пропускай повторы и паузы.</p>
+        <div class="answers">
+          <button id="yes"><kbd>T</kbd> Да, касался</button>
+          <button id="no"><kbd>N</kbd> Нет касания</button>
+          <button id="unsure"><kbd>U</kbd> Не уверен</button>
+          <button id="bad" title="Границы обрезаны, склеены разные розыгрыши или видна только пауза"><kbd>B</kbd> Сбой нарезки</button>
+        </div>
+        <p id="status" role="status">Загружаю фрагменты…</p>
+        <button id="retry" hidden>Повторить сохранение</button>
+      </section>
+      <nav aria-label="Фрагменты">
+        <div class="filters">
+          <button id="selected" title="Возможные касания по оценке модели" hidden>Подборка <b id="numSelected"></b></button>
+          <button id="all">Все <b id="numAll"></b></button>
+          <button id="confirmed" title="Твои подтверждённые касания">С касанием <b id="numConfirmed"></b></button>
+        </div>
+        <p id="warning" hidden>Подборка экспериментальная. Модель может пропускать касания.</p>
+        <div class="summary"><span id="mode"></span><span id="total"></span></div>
+        <div id="list"></div>
+      </nav>
+    </aside>
+  </main>
+  <script src="personal-rallies.js"></script>
+</body>
+</html>
