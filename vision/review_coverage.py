@@ -60,6 +60,7 @@ def live_coverage(data: dict, rallies: list[dict]) -> dict:
     windows = data["windows"] or [data]  # The player disables acceleration with no hints.
     live = normal = 0.
     full = missed = short = short_full = clipped = 0
+    accelerated = {part: dict(rallies=0, seconds=0.) for part in ("whole", "start", "inside", "end")}
     for row in rallies:
         start, end = float(row["start_s"]), float(row["end_s"])
         if not math.isfinite(start + end):
@@ -68,8 +69,21 @@ def live_coverage(data: dict, rallies: list[dict]) -> dict:
             clipped += 1
             continue
         duration = end - start
-        overlap = sum(max(0., min(end, w["end_s"]) - max(start, w["start_s"])) for w in windows)
+        spans = [(max(start, w["start_s"]), min(end, w["end_s"])) for w in windows
+                 if w["start_s"] < end and w["end_s"] > start]
+        overlap = sum(right - left for left, right in spans)
         covered = math.isclose(overlap, duration, abs_tol=1e-6)
+        # Parts partition time. A rally can lose both edges and several internal gaps.
+        if not covered:
+            if spans:
+                losses = dict(start=spans[0][0] - start, end=end - spans[-1][1],
+                              inside=sum(b[0] - a[1] for a, b in zip(spans, spans[1:])))
+            else:
+                losses = dict(whole=duration)
+            for part, seconds in losses.items():
+                if seconds > 0:
+                    accelerated[part]["rallies"] += 1
+                    accelerated[part]["seconds"] += seconds
         live += duration
         normal += overlap
         full += covered
@@ -77,7 +91,10 @@ def live_coverage(data: dict, rallies: list[dict]) -> dict:
         if duration < 4:
             short += 1
             short_full += covered
+    for stats in accelerated.values():
+        stats["seconds"] = round(stats["seconds"], 3)
     return dict(rallies=len(rallies) - clipped, clipped_excluded=clipped, full=full,
+                accelerated_s=round(live - normal, 3), accelerated_by_part=accelerated,
                 fully_accelerated=missed, short=short, short_full=short_full,
                 live_s=round(live, 3), live_normal_s=round(normal, 3),
                 live_normal_fraction=normal / live if live else None)

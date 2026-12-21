@@ -62,10 +62,29 @@ class PlaybackTest(unittest.TestCase):
         self.assertEqual(live_coverage(self.clip, rallies),
                          dict(rallies=3, clipped_excluded=1, full=1, fully_accelerated=1,
                               short=2, short_full=1, live_s=7., live_normal_s=4.,
+                              accelerated_s=3., accelerated_by_part=dict(
+                                  whole=dict(rallies=1, seconds=1.), start=dict(rallies=1, seconds=2.),
+                                  inside=dict(rallies=0, seconds=0.), end=dict(rallies=0, seconds=0.)),
                               live_normal_fraction=4 / 7))
         self.assertEqual(live_coverage(dict(self.clip, windows=[]), rallies)["full"], 3)
         with self.assertRaises(ValueError):
             live_coverage(self.clip, rallies[::-1])
+
+    def test_acceleration_counts_a_rally_once_per_part_and_partitions_seconds(self):
+        windows = [dict(start_s=a, end_s=b) for a, b in [(0, 1), (2, 3), (4, 5), (7, 8), (9, 10)]]
+        rally = dict(start_s=1, end_s=9, start_confidence="inferred", end_confidence="exact")
+        result = live_coverage(dict(self.clip, windows=windows), [rally])
+        parts = result["accelerated_by_part"]
+        self.assertEqual(parts["whole"], dict(rallies=0, seconds=0))
+        self.assertEqual(parts["start"], dict(rallies=1, seconds=1))
+        self.assertEqual(parts["inside"], dict(rallies=1, seconds=3))
+        self.assertEqual(parts["end"], dict(rallies=1, seconds=1))
+        self.assertEqual(result["accelerated_s"], 5)
+        self.assertEqual(result["live_s"], result["live_normal_s"] + result["accelerated_s"])
+        for rows, hints in (([], windows), ([rally], []), ([dict(rally, clipped=True)], windows)):
+            stats = live_coverage(dict(self.clip, windows=hints), rows)
+            self.assertEqual(stats["accelerated_s"], 0)
+            self.assertTrue(all(not p["rallies"] for p in stats["accelerated_by_part"].values()))
 
     def test_only_matching_reviewed_development_timelines(self):
         with tempfile.TemporaryDirectory() as tmp:
