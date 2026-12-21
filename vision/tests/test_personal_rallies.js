@@ -190,6 +190,53 @@ test("blind and audit queues do not expose ranking; experiment opens all with a 
   assert.equal(t.list.children.length, 2);
 });
 
+test("blind reels require a complete review and play only confirmed touches across videos", async () => {
+  const answer = (id, decision) => ({ item_id: id, decision, answered_at: new Date().toISOString() });
+  const hits = { a: answer("a", "player51_touch"), c: answer("c", "player51_touch") };
+  const complete = snapshot({ ...hits, b: answer("b", "uncertain") });
+  for (const mode of ["audit", "experiment"]) {
+    const config = {
+      query: mode === "audit" ? search : search + "&blind=1",
+      data: { mode, items: [item("a", 30, false), item("b", 40, mode === "experiment"),
+        { ...item("c", 2, false), video: "vision/runs/demo/second.mp4" }] }
+    };
+    const partial = await player({ ...config, stored: snapshot(hits) });
+    partial.$("#confirmed").click();
+    assert.equal(partial.$("#reel").hidden, true);
+    assert.equal(partial.$("#reel").disabled, true);
+
+    const { $, video, list, writes } = await player({ ...config, stored: complete });
+    assert.equal($("#reel").hidden, true);
+    $("#confirmed").click();
+    assert.equal(list.children.length, 2);
+    assert.equal($("#selected").hidden, true);
+    assert.equal($("#numSelected").textContent, "");
+    assert.equal($("#warning").hidden, true);
+    assert.equal($("#reel").hidden, false);
+    $("#reel").click();
+    assert.equal(video.currentTime, 30);
+    assert.equal(video.paused, false);
+    video.load = function () { this.readyState = 0; };
+    video.currentTime = 36;
+    video.ontimeupdate();
+    assert.match(video.src, /second\.mp4$/);
+    assert.equal($("#reel").disabled, true);
+    video.ontimeupdate(); // The previous video's final event arrives while the new one loads.
+    video.readyState = 4;
+    video.onloadedmetadata();
+    assert.equal(video.currentTime, 2);
+    assert.equal(video.paused, false);
+    video.currentTime = 8;
+    video.ontimeupdate();
+    assert.equal(video.paused, true);
+    assert.equal($("#reel")["aria-pressed"], "false");
+    $("#all").click();
+    assert.equal($("#reel").hidden, true);
+    assert.equal($("#selected").hidden, true);
+    assert.equal(writes.length, 0);
+  }
+});
+
 test("stale files and mismatched queues fail closed", async () => {
   for (const query of ["", "?queue=https://invalid/test.json", "?queue=vision/runs/../x.json", search + "&result=other"]) {
     const p = await player({ query });

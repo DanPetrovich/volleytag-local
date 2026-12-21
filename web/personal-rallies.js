@@ -17,6 +17,7 @@ const state = { phase: "loading", items: [], rows: [], answers: {}, pending: nul
 const answerOf = item => Object.hasOwn(state.answers, item.id) ? state.answers[item.id].decision : null;
 const index = () => state.rows.indexOf(state.current);
 const ready = () => state.phase === "ready";
+const canWatchReel = () => !blind || (state.filter === "confirmed" && state.items.every(answerOf));
 const clock = t => Math.floor(t / 60) + ":" + String(Math.floor(t % 60)).padStart(2, "0");
 const local = path => typeof path === "string" && path.startsWith("vision/runs/") &&
   !/[\\%?#\u0000-\u001f]/.test(path) && !path.split("/").some(part => !part || part === "." || part === "..");
@@ -80,7 +81,7 @@ function phase(name) {
   $("#next").disabled = !ready() || index() >= state.rows.length - 1;
   $("#confirmed").disabled = !ready() || !Number($("#numConfirmed").textContent);
   $("#selected").disabled = !ready() || blind || !Number($("#numSelected").textContent);
-  $("#reel").disabled = !ready() || blind;
+  $("#reel").disabled = !ready() || !canWatchReel();
   $("#retry").disabled = $("#retry").hidden = name !== "retry";
 }
 
@@ -96,7 +97,7 @@ function render(filter) {
   state.filter = groups[filter].length ? filter : "all";
   state.rows = groups[state.filter];
   $("#selected").hidden = blind;
-  $("#reel").hidden = blind;
+  $("#reel").hidden = !canWatchReel();
   $("#numSelected").textContent = blind ? "" : selected.length;
   $("#numAll").textContent = state.items.length;
   $("#numConfirmed").textContent = confirmed.length;
@@ -275,7 +276,7 @@ $("#prev").onclick = () => openItem(state.rows[index() - 1], true);
 $("#next").onclick = () => openItem(state.rows[index() + 1], true);
 $("#play").onclick = () => video.paused ? play() : video.pause();
 $("#reel").onclick = () => {
-  if (blind || !ready()) return;
+  if (!ready() || !canWatchReel()) return;
   setReel(!state.reel);
   if (state.reel) openItem(state.rows[0], true);
   else video.pause();
