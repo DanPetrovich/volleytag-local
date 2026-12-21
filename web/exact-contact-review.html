@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>VolleyTag — проверка касаний</title>
-  <link rel="stylesheet" href="exact-contact-review.css?v=3">
+  <link rel="stylesheet" href="exact-contact-review.css?v=4">
 </head>
 <body>
   <header>
@@ -15,7 +15,7 @@
     <section class="viewer">
       <div class="caption"><h1 id="action">Проверка касаний</h1><span id="meta"></span></div>
       <div class="video-wrap">
-        <video id="video" preload="auto" playsinline></video>
+        <video id="video" preload="auto" playsinline title="Нажми на мяч или руки, чтобы приблизить. Ещё раз — весь кадр."></video>
         <div id="complete" hidden>Все ответы сохранены ✓</div>
       </div>
       <input id="timeline" aria-label="Время внутри фрагмента" type="range" min="0" max="1" step="0.001" value="0">
@@ -24,11 +24,13 @@
         <button id="play">▶ Играть</button>
         <button id="nextFrame" aria-label="Следующий кадр">кадр →</button>
         <button id="replay">↻ Повтор</button>
+        <button id="loop" aria-pressed="false" title="Повторять по 0,4 с до и после текущего кадра на скорости ×0,25">Момент ×0,25</button>
         <button id="slow" aria-pressed="true">×0,5</button>
         <button id="normal" aria-pressed="false">×1</button>
         <b id="time">00:00.000</b>
       </div>
       <div class="navigation">
+        <button id="zoom" aria-pressed="false" title="Можно также нажать на нужную точку видео">Приблизить ×3</button>
         <button id="back">← Назад</button>
         <button id="cue" hidden title="Поставить на паузу у предполагаемого касания без записи ответа">К подсказке</button>
         <button id="resume" hidden>Продолжить</button>
@@ -36,18 +38,20 @@
       </div>
     </section>
     <aside>
-      <h2>Когда ты коснулся мяча?</h2>
-      <p>Ищи действие из заголовка у №51. Поставь на паузу и найди стрелками кадр касания. Если рук не видно и непонятно, кто коснулся мяча, выбери «Не уверен».</p>
+      <h2>Было касание у №51?</h2>
+      <p>Нажми на руки или мяч, чтобы приблизить. Если касание было, но кадр выбрать трудно, нажми T. Если сомневаешься в самом касании, нажми U.</p>
       <div class="decisions">
-        <button id="contact"><kbd>C</kbd>Касание сейчас</button>
-        <button id="nongame"><kbd>G</kbd>Касание вне розыгрыша</button>
-        <button id="none"><kbd>N</kbd>Касания нет</button>
+        <button id="contact"><kbd>C</kbd>Да, на этом кадре</button>
+        <button id="untimed"><kbd>T</kbd>Да, точный кадр неясен</button>
+        <button id="uncertain"><kbd>U</kbd>Не уверен, было ли касание</button>
+        <button id="none"><kbd>N</kbd>Касания не было</button>
         <button id="offscreen"><kbd>O</kbd>Касание за кадром</button>
-        <button id="uncertain"><kbd>U</kbd>Не уверен</button>
+        <button id="nongame"><kbd>G</kbd>Касание вне розыгрыша</button>
       </div>
       <div class="keys">
         <span><kbd>Пробел</kbd> пауза / играть</span>
         <span><kbd>← →</kbd> по одному кадру</span>
+        <span><kbd>L</kbd> повтор ±0,4 с / стоп</span>
         <span><kbd>R</kbd> повторить фрагмент</span>
         <span><kbd>Backspace</kbd> назад</span>
       </div>
@@ -55,6 +59,6 @@
       <button id="retry" hidden>Повторить сохранение</button>
     </aside>
   </main>
-  <script src="exact-contact-review.js?v=6"></script>
+  <script src="exact-contact-review.js?v=7"></script>
 </body>
 </html>

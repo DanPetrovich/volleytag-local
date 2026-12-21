@@ -1,10 +1,15 @@
+import contextlib
+import io
+import json
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import build_exact_contact_metadata
 from contact_timing import QUEUE, cue_errors, from_cache, matches, propose, report, review_items
 
 try:
@@ -83,6 +88,36 @@ class TimingTest(unittest.TestCase):
         for delay in (-1, 0, 7, float("nan")):
             with self.assertRaises(ValueError):
                 review_items(0, self.clip, data, 50, manual_delay_s=delay)
+
+    def test_confirmed_without_time_is_neither_a_negative_nor_a_timed_contact(self):
+        items = self.items()
+        queue = dict(kind=QUEUE, clips=[self.clip], items=items)
+        first, second = [x["id"] for x in items]
+        answers = {first: dict(item_id=first, decision="contact_no_frame", exact_contact_time_s=None),
+                   second: dict(item_id=second, decision="uncertain", exact_contact_time_s=None)}
+        row, = report(queue, answers)
+        self.assertEqual(row["decisions"], {"contact_no_frame": 1, "uncertain": 1})
+        self.assertEqual(row["visible"]["total"], 0)
+        self.assertIsNone(row["median_log_delay_s"])
+        items[0]["input_source"] = "visual_check"
+        row, = report(queue, answers)
+        self.assertEqual(row["visual_checks"]["decisions"], {"contact_no_frame": 1})
+        self.assertEqual(row["visual_checks"]["visible"]["total"], 0)
+        with tempfile.TemporaryDirectory() as tmp:
+            src, result, dst = [Path(tmp) / s for s in ("q.json", "r.json", "m.json")]
+            src.write_text(json.dumps(queue))
+            result.write_text(json.dumps(dict(answers=answers)))
+            with patch.object(sys, "argv", ["build", str(src), str(result), "--output", str(dst)]), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                build_exact_contact_metadata.main()
+            payload = json.loads(dst.read_text())
+            self.assertEqual(payload["samples"], [])
+            self.assertEqual(payload["counts"]["omitted_contact_no_frame"], 1)
+            self.assertEqual(payload["counts"]["omitted_offscreen_or_uncertain"], 1)
+        for decision, t in (("contact_no_frame", 100), ("contact", None), ("unknown", None)):
+            answers[first].update(decision=decision, exact_contact_time_s=t)
+            with self.assertRaises(ValueError):
+                report(queue, answers)
 
     def test_cue_is_scored_against_its_own_visible_event_only(self):
         events = [dict(r, source="manual") for r in self.events]

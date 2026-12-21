@@ -8,10 +8,12 @@ const resultPath = relative(params.get("result") || (params.get("queue")
   ? queuePath.replace(/\.json$/i, "-answers.json")
   : "vision/runs/touch-temporal-v1/exact-contact-results.json"));
 const video = $("#video"), timeline = $("#timeline");
-const state = { queue: [], index: 0, answers: {}, pending: null, phase: "loading", speed: .5 };
+const state = { queue: [], index: 0, answers: {}, pending: null, phase: "loading", speed: .5,
+  loop: null, zoomed: false };
 const actions = { serve: "Подача", attack: "Атака", defense: "Защита", reception: "Приём",
   block: "Блок", set: "Передача", other: "Другое действие" };
 const decisions = {
+  KeyT: ["#untimed", "contact_no_frame"],
   KeyC: ["#contact", "contact"], KeyG: ["#nongame", "nongame_contact"],
   KeyN: ["#none", "no_contact"], KeyO: ["#offscreen", "offscreen_contact"], KeyU: ["#uncertain", "uncertain"]
 };
@@ -100,16 +102,55 @@ async function readAnswers() {
   return result.answers;
 }
 
+function setZoom(enabled, x = .5, y = .5) {
+  state.zoomed = enabled;
+  video.classList.toggle("zoomed", enabled);
+  video.style.transformOrigin = `${100 * x}% ${100 * y}%`;
+  $("#zoom").setAttribute("aria-pressed", String(enabled));
+  $("#zoom").textContent = enabled ? "Весь кадр" : "Приблизить ×3";
+}
+
+function stopLoop() {
+  if (!state.loop) return;
+  state.loop = null;
+  video.playbackRate = state.speed;
+  $("#loop").setAttribute("aria-pressed", "false");
+  $("#loop").textContent = "Момент ×0,25";
+  $("#slow").setAttribute("aria-pressed", String(state.speed === .5));
+  $("#normal").setAttribute("aria-pressed", String(state.speed === 1));
+}
+
+function toggleLoop() {
+  video.pause();
+  if (state.loop) return stopLoop();
+  const start = Math.max(Number(timeline.min), video.currentTime - .4);
+  const end = Math.min(Number(timeline.max), video.currentTime + .4);
+  if (start >= end) return;
+  state.loop = { start, end };
+  $("#loop").setAttribute("aria-pressed", "true");
+  $("#loop").textContent = "Стоп повтора";
+  $("#slow").setAttribute("aria-pressed", "false");
+  $("#normal").setAttribute("aria-pressed", "false");
+  video.playbackRate = .25;
+  video.currentTime = start;
+  play();
+}
+
 function play() {
   if (!ready()) return;
   if (video.currentTime >= Number(timeline.max)) video.currentTime = current().window_start_s;
   video.play().catch(error => {
-    if (error.name !== "AbortError" && ready()) status("Для запуска нажми пробел");
+    if (error.name !== "AbortError" && ready()) {
+      stopLoop();
+      status("Для запуска нажми пробел");
+    }
   });
 }
 
 function loadItem(index, autoplay = false) {
   video.pause();
+  stopLoop();
+  setZoom(false);
   state.index = index;
   const item = current(), previous = state.answers[item.id];
   phase("loading");
@@ -144,6 +185,8 @@ function resume(autoplay = false) {
   const next = firstPending();
   if (next >= 0) return loadItem(next, autoplay);
   video.pause();
+  stopLoop();
+  setZoom(false);
   phase("done");
   $("#action").textContent = "Проверка завершена";
   $("#meta").textContent = "";
@@ -182,6 +225,7 @@ async function save() {
 function answer(kind) {
   if (!ready()) return;
   video.pause();
+  stopLoop();
   const item = current();
   if (video.seeking || video.readyState < 2 || video.currentTime < item.window_start_s ||
       video.currentTime > Number(timeline.max)) {
@@ -203,6 +247,7 @@ function answer(kind) {
 
 function seek(time) {
   video.pause();
+  stopLoop();
   video.currentTime = Math.max(Number(timeline.min), Math.min(Number(timeline.max), time));
 }
 function back() {
@@ -210,6 +255,7 @@ function back() {
   else if (ready() && state.index > 0) loadItem(state.index - 1);
 }
 function setSpeed(rate) {
+  stopLoop();
   video.playbackRate = state.speed = rate;
   $("#slow").setAttribute("aria-pressed", String(rate === .5));
   $("#normal").setAttribute("aria-pressed", String(rate === 1));
@@ -226,7 +272,11 @@ video.onerror = () => {
 video.ontimeupdate = () => {
   if (!ready()) return;
   const end = Number(timeline.max);
-  if (video.currentTime >= end) {
+  if (state.loop && !video.seeking && video.currentTime >= state.loop.end) {
+    const ended = video.ended;
+    video.currentTime = state.loop.start;
+    if (ended) play();
+  } else if (!state.loop && video.currentTime >= end) {
     video.pause();
     if (video.currentTime > end) video.currentTime = end;
   }
@@ -238,7 +288,19 @@ $("#slow").onclick = () => setSpeed(.5);
 $("#normal").onclick = () => setSpeed(1);
 $("#prevFrame").onclick = () => seek(video.currentTime - 1 / fps());
 $("#nextFrame").onclick = () => seek(video.currentTime + 1 / fps());
-$("#play").onclick = () => video.paused ? play() : video.pause();
+$("#play").onclick = () => {
+  if (video.paused) return play();
+  video.pause();
+  stopLoop();
+};
+$("#loop").onclick = toggleLoop;
+$("#zoom").onclick = () => setZoom(!state.zoomed);
+video.onclick = event => {
+  if (!ready()) return;
+  if (state.zoomed) return setZoom(false);
+  const rect = video.getBoundingClientRect();
+  setZoom(true, (event.clientX - rect.left) / rect.width, (event.clientY - rect.top) / rect.height);
+};
 $("#replay").onclick = () => { seek(current().window_start_s); play(); };
 $("#cue").onclick = () => {
   const cue = reviewCue();
@@ -250,7 +312,8 @@ $("#resume").onclick = () => resume();
 for (const [kind, button] of Object.entries(buttons)) {
   button.onclick = event => { if (event.detail < 2) return answer(kind); };
 }
-const shortcuts = { Space: "#play", ArrowLeft: "#prevFrame", ArrowRight: "#nextFrame", KeyR: "#replay", Backspace: "#back" };
+const shortcuts = { Space: "#play", ArrowLeft: "#prevFrame", ArrowRight: "#nextFrame",
+  KeyL: "#loop", KeyR: "#replay", Backspace: "#back" };
 document.addEventListener("keydown", event => {
   if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
   const selector = shortcuts[event.code] || decisions[event.code]?.[0];

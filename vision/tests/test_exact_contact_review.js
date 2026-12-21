@@ -23,7 +23,7 @@ async function review({ search = "?queue=" + q, rows = items, stored = null, pos
   const elements = {}, reads = [], writes = [];
   for (const [, id] of html.matchAll(/\bid="([^"]+)"/g)) {
     elements["#" + id] = {
-      textContent: id, classList: { toggle() {} }, setAttribute(key, value) { this[key] = value; },
+      textContent: id, style: {}, classList: { toggle() {} }, setAttribute(key, value) { this[key] = value; },
       click(detail = 0) { if (!this.disabled) return this.onclick({ detail }); }
     };
   }
@@ -145,6 +145,63 @@ test("visual checks are separate from approximate journal marks", async () => {
   assert.doesNotMatch(t.$("#meta").textContent, /журнал/);
   await t.$("#uncertain").click();
   assert.match(t.$("#meta").textContent, /Метка в журнале/);
+});
+
+test("untimed contact and uncertain presence count as two completed answers on reload", async () => {
+  const t = await review();
+  t.key("KeyT");
+  await new Promise(setImmediate);
+  assert.equal(t.$("#action").textContent, "Защита");
+  await t.$("#uncertain").click();
+  const saved = t.writes[1];
+  assert.equal(saved.answers.a.decision, "contact_no_frame");
+  assert.equal(saved.answers.b.decision, "uncertain");
+  for (const row of Object.values(saved.answers)) {
+    assert.equal(row.exact_contact_time_s, null);
+    assert.equal(row.offset_from_approx_s, null);
+  }
+  const loaded = await review({ stored: saved });
+  assert.equal(loaded.$("#progress").textContent, "Проверено 2 из 2");
+  loaded.key("Backspace");
+  loaded.key("Backspace");
+  assert.equal(loaded.video.currentTime, 9);
+  assert.equal(loaded.writes.length, 0);
+});
+
+test("short loop is bounded, frame stepping exits it and zoom resets between clips", async () => {
+  const { $, video, key, writes } = await review();
+  $("#normal").click();
+  video.currentTime = 9.1;
+  video.getBoundingClientRect = () => ({ left: 10, top: 20, width: 400, height: 200 });
+  video.onclick({ clientX: 310, clientY: 70 });
+  assert.equal(video.style.transformOrigin, "75% 25%");
+  key("KeyL");
+  assert.equal(video.currentTime, 9);
+  assert.equal(video.playbackRate, .25);
+  assert.equal(video.paused, false);
+  video.currentTime = 9.52;
+  video.ontimeupdate();
+  assert.equal(video.currentTime, 9);
+  key("ArrowRight");
+  assert.equal(video.paused, true);
+  assert.equal(video.playbackRate, 1);
+  assert.equal($("#loop")["aria-pressed"], "false");
+  assert.equal($("#zoom")["aria-pressed"], "true");
+  video.currentTime = 10.9;
+  key("KeyL");
+  video.currentTime = 11;
+  video.ontimeupdate();
+  assert.equal(video.currentTime, 10.5);
+  key("KeyL");
+  assert.equal(video.paused, true);
+  assert.equal(writes.length, 0);
+  key("KeyL");
+  await $("#untimed").click();
+  assert.equal(video.playbackRate, 1);
+  assert.equal($("#loop")["aria-pressed"], "false");
+  assert.equal($("#zoom")["aria-pressed"], "false");
+  assert.equal(video.currentTime, 18);
+  assert.equal(writes.length, 1);
 });
 
 test("legacy, voice, malformed and out-of-window cues leave the full clip untouched", async () => {

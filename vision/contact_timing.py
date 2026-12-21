@@ -10,10 +10,10 @@ from pathlib import Path
 from statistics import median
 from urllib.parse import urlencode
 
+from build_exact_contact_metadata import reviewed_time
 from review_coverage import join_hints
 
 QUEUE = "volleytag.exact-contact-queue"
-DECISIONS = {"contact", "nongame_contact", "no_contact", "offscreen_contact", "uncertain"}
 
 
 def matches(truth, proposed, tolerance):
@@ -190,12 +190,9 @@ def report(queue, answers=None):
             for item in rows:
                 answer = answers[item["id"]]
                 decision = answer["decision"]
-                if answer.get("item_id") != item["id"] or decision not in DECISIONS:
+                if answer.get("item_id") != item["id"]:
                     raise ValueError("answer does not match queue")
-                t = answer.get("exact_contact_time_s")
-                if decision in {"contact", "nongame_contact"} and (
-                        t is None or not item["window_start_s"] <= t <= item["window_end_s"]):
-                    raise ValueError("contact outside the reviewed interval")
+                t = reviewed_time(item, answer)
                 if item.get("input_source") == "visual_check":
                     checks[decision] += 1
                     if decision == "contact":

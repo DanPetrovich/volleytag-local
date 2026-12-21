@@ -18,12 +18,15 @@ h1, h2 { font-size: 23px; margin: 0 }
 #meta, #previous, aside p, .keys { color: var(--muted); line-height: 1.45 }
 .video-wrap { position: relative; background: #000; border: 1px solid var(--line); border-radius: 12px; overflow: hidden;
   aspect-ratio: 16/9; width: 100%; max-height: max(260px, calc(100vh - 286px)) }
-video { width: 100%; height: 100%; object-fit: contain; display: block }
+video { width: 100%; height: 100%; object-fit: contain; display: block; cursor: zoom-in }
+video.zoomed { cursor: zoom-out; transform: scale(3) }
 #complete { position: absolute; inset: 0; display: grid; place-items: center; background: var(--panel); font-size: 22px; font-weight: 700 }
 #timeline { width: 100%; margin: 14px 0; accent-color: var(--lime) }
 button { border: 1px solid var(--line); background: #20283a; color: var(--text); border-radius: 10px;
   padding: 11px 12px; font: 600 15px system-ui; cursor: pointer }
 button[aria-pressed=true], #contact { background: #20381b; border-color: #70b928 }
+#untimed { color: #ceff9b; border-color: #52713d }
+#uncertain { color: #ffda96; border-color: #795b36 }
 button:hover:enabled, button:focus-visible { border-color: var(--blue) }
 button:disabled { opacity: .48; cursor: default }
 #time { margin-left: auto }
@@ -31,7 +34,7 @@ button:disabled { opacity: .48; cursor: default }
 #cue { color: var(--blue); background: #192b44 }
 aside { background: var(--panel); border-left: 1px solid var(--line) }
 aside p { margin: 12px 0 }
-aside button { display: flex; width: 100%; align-items: center; gap: 12px; text-align: left; padding: 14px }
+aside button { display: flex; width: 100%; align-items: center; gap: 12px; text-align: left; padding: 11px 12px }
 kbd { font: 700 16px system-ui; min-width: 22px }
 .keys, .decisions { display: grid; gap: 8px }
 .keys { margin-top: 20px; font-size: 14px }
