@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VolleyTag · Проверка розыгрышей</title>
+  <link rel="stylesheet" href="rally-replay.css">
+  <script defer src="replay-data.js"></script>
+  <script defer src="rally-replay.js"></script>
+</head>
+<body>
+  <header>
+    <h1><span>51</span> VolleyTag</h1>
+    <b id="match"></b>
+    <span class="tag">Черновик ИИ</span>
+    <small id="status" role="status">Открываю разметку…</small>
+    <button id="retry" hidden>Повторить запись</button>
+  </header>
+  <nav aria-label="Что посмотреть" id="filters"></nav>
+  <main hidden>
+    <div class="left">
+      <div id="screen">
+        <video playsinline preload="auto" aria-label="Видео партии"></video>
+        <div id="marker" hidden><span>51</span></div>
+        <div id="badge" hidden></div>
+        <div id="winner" hidden></div>
+      </div>
+      <div id="transport">
+        <button id="play" aria-label="Воспроизвести или поставить на паузу">▶</button>
+        <div id="track"><div id="ticks"></div><input id="seek" type="range" min="0" max="1" step="0.001" value="0" aria-label="Позиция в розыгрыше"></div>
+        <output id="time"></output>
+      </div>
+      <div class="controls">
+        <button id="full" class="primary">▶ Розыгрыш целиком</button>
+        <button id="back" title="На кадр назад" aria-label="На кадр назад">−1</button>
+        <button id="forward" title="На кадр вперёд" aria-label="На кадр вперёд">+1</button>
+        <button id="slow" aria-pressed="false">×0,5</button>
+        <button id="zoom" aria-pressed="false">Приблизить</button>
+        <button id="auto" aria-pressed="true" title="Задержать каждый момент касания на секунду">Стоп-кадр</button>
+      </div>
+      <p id="error" role="alert"></p>
+      <section id="detail">
+        <div class="heading">
+          <h2 id="title"></h2>
+          <small id="position"></small>
+          <button id="previous" aria-label="Предыдущий розыгрыш">←</button>
+          <button id="next">Дальше →</button>
+        </div>
+        <div id="actions"></div>
+        <div id="outcome"></div>
+      </section>
+    </div>
+    <aside>
+      <div class="stats">
+        <div class="heading"><h2>Действия с оценкой</h2><strong id="total"></strong></div>
+        <div id="results"></div>
+        <p>Нажми на число, чтобы проверить эти действия. Спорные в сумму не входят.</p>
+      </div>
+      <div class="heading" id="caption"><h2 id="collection"></h2><small id="count"></small></div>
+      <div id="list"></div>
+    </aside>
+  </main>
+  <footer>
+    <p id="score"></p>
+    <p>Цветной круг показывает №51 в момент предполагаемого касания. Выбор сохраняется отдельно от статистики и оценок ИИ.</p>
+  </footer>
+</body>
+</html>
