@@ -6,6 +6,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const review = require("../../web/paired-review.js");
+const scoring = require("../../web/scouting.js");
 
 const a = {time_s:12, action:"reception", result:"positive", status:"likely", x:40, y:80};
 const b = {...a, result:"perfect"};
@@ -22,6 +23,43 @@ const data = {lock:"test", title:"Demo", target:"vision/runs/demo/answers.json",
       slots:[{id:"r2.1",a:null,b:null}]}
   ]};
 const saved = answers => ({kind:"volleytag.paired-decisions",schema_version:1,lock:data.lock,answers});
+
+test("two attacks count even when only one grade is certain", () => {
+  const first={...extra,status:"likely",grade_status:"check"};
+  const s={id:"r1.1",a:first}, second={...extra,time_s:17,status:"likely"};
+  const events=[review.chosen(s,{}),second];
+  const stats=scoring.stats(events);
+  assert.deepEqual([stats.attack.total,stats.attack.pending,stats.points],[2,1,1]);
+  assert.equal(scoring.isPoint(events[0]),false);
+  assert.equal(scoring.metrics(events)[2][1],"Уточнить исходы");
+  assert.equal(scoring.stats([review.chosen(s,{"r1.1":"a"}),second]).points,2);
+  assert.equal(scoring.stats([{...a,result:null,grade_status:"check"}]).reception.pending,1);
+  assert.equal(scoring.stats([{...a,grade_status:"check"}]).reception.positive,0);
+  assert.equal(scoring.stats([{...first,status:"check"}]).attack.total,0);
+});
+
+test("separate unmarked doubts from gaps discovered by opening the journal", () => {
+  const [yes,no]=data.rows;
+  const blind={...no,flags:["check"],journal:undefined};
+  const {missing,extra,uncertain}=review.filters;
+  assert.equal(uncertain[1](blind),true);
+  assert.equal(uncertain[1](no),false);
+  assert.equal(uncertain[1](yes),false);
+  assert.equal(missing[1](blind),false);
+  assert.equal(missing[1]({...blind,journal:[a]}),true);
+  assert.equal(extra[1]({...yes,journal:undefined}),false);
+  assert.equal(extra[1]({...yes,journal:[]}),true);
+  assert.equal(extra[1](yes),false);
+});
+
+test("supplemental guesses require an explicit grade and leave the blind list intact", () => {
+  const item={id:"r2.1",zoom:a}, row={...data.rows[1],slots:[item]};
+  assert.equal(review.filters.zoom[1](row),true);
+  assert.equal(review.filters.selected[1](row),false);
+  assert.equal(review.chosen(item,{}),null);
+  assert.equal(review.valid(item,"zoom"),false);
+  assert.deepEqual(review.chosen(item,{"r2.1":"serve/ace"}),{action:"serve",result:"ace"});
+});
 
 test("multiple contacts remain separate, including missing events and uncertainty", () => {
   const [first,second] = data.rows[0].slots;

@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VolleyTag · Матчи</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:1100px;background:#0a111c;color:#edf3fa;
+font:16px/1.5 system-ui,sans-serif;padding:clamp(16px,4vw,48px)}
+header,main{display:flex;align-items:start;gap:24px}header{align-items:center;margin-bottom:28px}
+header b,button{background:#c3f487;color:#101c1d;border:none;border-radius:10px;font-weight:700;padding:10px 15px}
+header b{font-style:italic;font-size:21px}h1{font-size:clamp(22px,3vw,34px);line-height:1.15;letter-spacing:-.04em}
+h2{font-size:20px;margin-top:0}p,small,summary{color:#acbbcd}p{margin:6px 0 12px}
+a{color:#bbdaff;display:inline-block;margin-right:18px;text-underline-offset:4px}header a{margin-left:auto;margin-right:0}
+form,article{background:#142031;border:1px solid #2b3c52;border-radius:15px;padding:22px;margin-bottom:14px}
+section{flex:1;min-width:0}article{overflow-wrap:anywhere}article b{font-size:19px}
+form{width:42%}label{display:block;margin:14px 0}input,textarea,button{display:block;width:100%;font:inherit}
+input,textarea{padding:10px;background:#0e1929;color:inherit;border:1px solid #475b75;border-radius:9px;margin-top:6px}
+input[type=checkbox]{display:inline;width:auto;accent-color:#c3f487;margin-right:6px}
+button{cursor:pointer;margin:20px 0 10px;font-weight:700}summary{cursor:pointer}
+@media(max-width:750px){main{flex-direction:column}form,section{width:100%}header{gap:12px}header a{font-size:13px}}
+</style>
+<header><b>51</b><h1>Матчи VolleyTag</h1><a href="/">Обновить</a></header>
+<main><section><h2>Очередь и разборы</h2>__GAMES__</section>
+<form method="post" action="/queue">
+<h2>На ночь</h2><p>Мини-ПК проверяет очередь каждый день в 00:30 по Москве.</p>
+<label>Название<input required maxlength="100" name="title" placeholder="Соперник и дата"></label>
+<label>Ссылка на запись<input required name="url" type="url" placeholder="https://…" maxlength="1500"></label>
+<small>Открытое видео VK или YouTube. Вставь прямую ссылку на один матч.</small>
+<details><summary>Как узнать меня на площадке</summary>
+<label>Форма и сторона<textarea name="hints" rows="5" required maxlength="450">__HINTS__</textarea></label></details>
+<label><input type="checkbox" name="focus" value="yes">Перепроверить на крупных кадрах</label>
+<small>Третий просмотр только для спорных розыгрышей без найденных касаний. Потребуется больше времени и лимита Codex.</small>
+<button type="submit">Поставить в очередь</button>
+<small>Два просмотра через Codex получат кадры матча и описание игрока. Сезонный журнал не меняется.</small>
+</form></main></html>

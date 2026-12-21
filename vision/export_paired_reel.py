@@ -3,13 +3,14 @@
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import json
 import math
 from pathlib import Path
 import subprocess
 import tempfile
 
-from paired_review import WEB, save_once, snapshot
+from paired_review import WEB, add_replays, encode, save_once, snapshot
 
 
 def clock(t):
@@ -32,7 +33,10 @@ def chapters(rows):
 def describe(slot, labels):
     def title(e):
         group = labels.get(e["action"], {})
-        return group.get("label", "Другое") + " · " + group.get(e["result"], "без оценки")
+        return (group.get("label", "Другое") + " · " + group.get(e["result"], "без оценки")
+                + (" ?" if e.get("grade_status") == "check" or e.get("status") == "check" else ""))
+    if slot.get("zoom"):
+        return "Повтор   " + title(slot["zoom"])
     a, b = slot["a"], slot["b"]
     if not a or not b:
         return ("Только ИИ 1   " if a else "Только ИИ 2   ") + title(a or b)
@@ -66,7 +70,7 @@ def captions(r, chapter, labels, position):
     add(0, duration, 25, 829, "СВЕРИТЬ" if r["flags"] else "СОВПАЛИ", 25, accent)
     add(0, duration, 1145, 829, position, 26)
     slots = r["slots"]
-    times = [(s["a"] or s["b"])["time_s"]-base for s in slots]
+    times = [(s["a"] or s["b"] or s["zoom"])["time_s"]-base for s in slots]
     edges = [0] + [(a+b)/2 for a, b in zip(times, times[1:])] + [duration]
     for j, slot in enumerate(slots):
         text = describe(slot, labels)
@@ -79,11 +83,15 @@ def captions(r, chapter, labels, position):
     return "\n".join(line) + "\n"
 
 
-def export(folder, jobs):
+def export(folder, jobs, replay=None):
     data, lock = snapshot(folder)
     video = Path(data["video"]).resolve()
-    target = folder/"highlights.mp4"
-    if target.exists() or (folder/"chapters.json").exists():
+    if replay:
+        add_replays(data["rows"], replay)
+        lock = hashlib.sha256(encode([lock, replay]).encode()).hexdigest()
+    target = folder/("extended.mp4" if replay else "highlights.mp4")
+    metadata = folder/("extended.json" if replay else "chapters.json")
+    if target.exists() or metadata.exists():
         raise FileExistsError("a reel already exists")
     cuts = chapters(data["rows"])
     if not cuts:
@@ -125,7 +133,7 @@ def export(folder, jobs):
                "-map", "0:v:0", "-map", "0:a:0?", "-map_chapters", "1", "-map_metadata", "1",
                "-c:v", "copy", "-c:a", "aac", "-b:a", "112k", "-movflags", "+faststart", "out.mp4")
         (work/"out.mp4").rename(target)
-        save_once(folder/"chapters.json", json.dumps(dict(lock=lock, chapters=cuts), indent=2))
+        save_once(metadata, json.dumps(dict(lock=lock, chapters=cuts), indent=2))
     return len(cuts)
 
 

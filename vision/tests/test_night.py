@@ -1,0 +1,164 @@
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+root = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(root), str(root/"vision")]
+import night_server as server
+import night_worker as worker
+import night_reader as reader
+import night_focus
+import export_paired_reel as reel
+
+
+def rally(i):
+    event = dict(action="serve", result="in_play", status="likely", grade_status="likely",
+                 time_s=20*i+1, x=250, y=270, note="Serve")
+    return dict(set=1,start=20*i+1,end=20*i+8,before=[i,0],after=[i+1,0],
+                scorer="team", events=[event], note="Won")
+
+
+class NightQueue(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.addCleanup(os.chdir,Path.cwd())
+        os.chdir(temp.name)
+        self.video = worker.ROOT/"demo"/"source.mp4"
+        self.video.parent.mkdir(parents=True)
+        self.video.write_bytes(b"test media")
+        self.job = worker.enqueue(self.video, "A < B")
+        self.parts = [self.job/"part-000",self.job/"part-001"]
+        for i,p in enumerate(self.parts):
+            p.mkdir()
+            for side in "ab":
+                (p/(side+".json")).write_text(json.dumps([rally(i)]))
+
+    def test_only_direct_public_video_identifiers(self):
+        valid = "https://vkvideo.ru/video-123_456"
+        self.assertEqual(worker.url(valid+"?list=demo"),valid)
+        for link in ("file:///demo", "https://example.org", valid+"/other", "https://vk.com@invalid/video1_2"):
+            with self.assertRaises(ValueError):
+                worker.url(link)
+        self.assertEqual(worker.enqueue(self.video,"Once"),self.job)
+        self.assertIn("A &lt; B", server.dashboard())
+
+    def test_gate_requires_contact_and_consistent_scores(self):
+        rows = [rally(i) for i in range(4)]
+        self.assertTrue(worker.gate(rows,rows)["passed"])
+        self.assertFalse(worker.gate(rows,rows[:2])["passed"])
+        self.assertFalse(worker.gate(rows,[dict(x,events=[]) for x in rows])["passed"])
+        self.assertFalse(worker.gate([],[])["passed"])
+        parts = reader.intervals(3045.12)
+        self.assertEqual(parts[-1][-1],3045.12)
+        self.assertTrue(all(a[-1]==b[0]for a,b in zip(parts,parts[1:])))
+
+    def test_no_model_calls_when_queue_empty_or_job_finished(self):
+        worker.atomic(self.job/"state.json",dict(state="ready"))
+        with patch.object(worker,"run_job") as run:
+            worker.drain()
+            worker.drain(self.job.name)
+            run.assert_not_called()
+
+    def test_deduplicate_shared_serve_and_flag(self):
+        (self.parts[1]/"a.json").write_text(json.dumps([rally(0),rally(1)]))
+        rows, warnings = worker.join(self.parts,"a",90)
+        self.assertEqual((len(rows), len(warnings)),(2,1))
+        self.assertTrue(rows[0]["review"])
+        (self.parts[1]/"a.json").write_text(json.dumps([dict(rally(0),start=6,events=[])]))
+        with self.assertRaises(ValueError):
+            worker.join(self.parts,"a",90)
+
+    def test_freeze_and_validate_saved_decisions(self):
+        worker.fetch(self.job,str(self.video))
+        dest = worker.assemble(self.job,self.parts,90)
+        worker.render(dest,"Play")
+        data = server.review_data(dest/"index.html")
+        votes = dict(lock=data["lock"],kind="volleytag.paired-decisions",schema_version=1,
+                     answers={"r1.1":"a","r2.1":"attack/kill","r2.winner":"player"})
+        server.validate_answers(data,votes)
+        self.assertTrue(server.PRIVATE.fullmatch(data["target"]))
+        self.assertIsNone(server.PRIVATE.fullmatch(str(self.job/"job.json")))
+        for bad in [dict(lock="other"),dict(answers={"r1.1":"attack/ace"}),
+                    dict(answers={"r1.1":"h"}),dict(answers={"r9.1":"none"}),dict(review_seconds=-1)]:
+            with self.assertRaises(ValueError):
+                server.validate_answers(data,{**votes,**bad})
+        self.assertEqual(worker.assemble(self.job,self.parts,90),dest)
+
+    def test_replay_is_a_separate_ungraded_suggestion(self):
+        for side in "ab":
+            (self.parts[0]/(side+".json")).write_text(json.dumps([dict(rally(0),review=True,events=[])]))
+        worker.fetch(self.job,str(self.video))
+        dest = worker.assemble(self.job,self.parts,90)
+        data,lock = worker.snapshot(dest)
+        rows = [dict(id="r1",note="Server",events=[dict(action="serve",time_s=1,status="likely")])]
+        with patch.object(night_focus,"frames",return_value=["test"]), \
+             patch.object(night_focus,"read_images",return_value=rows) as model:
+            replay = night_focus.review(dest,"",self.job/"focus")
+            self.assertEqual(replay,night_focus.review(dest,"",self.job/"focus"))
+            model.assert_called_once()
+        stats = worker.render(dest,"Demo", replay=replay)
+        self.assertEqual(stats["union"]["rallies"],1)
+        self.assertEqual(stats["replay"],dict(checked=1,found=1))
+        d = server.review_data(dest/"index.html")
+        slot = d["rows"][0]["slots"][0]
+        self.assertIsNone(slot["zoom"]["result"])
+        self.assertEqual(slot["zoom"]["action"],"serve")
+        self.assertIn("Повтор",reel.describe(slot,{}))
+        self.assertEqual(worker.snapshot(dest),(data,lock))
+        self.assertEqual(len(reel.chapters(data["rows"])),1)
+        reel.add_replays(data["rows"],replay)
+        self.assertEqual(len(reel.chapters(data["rows"])),2)
+        with self.assertRaises(ValueError):
+            night_focus.validate_batch(data["rows"][:1],[dict(rows[0],id="r2")])
+        with self.assertRaises(ValueError):
+            night_focus.validate_batch(data["rows"][:1],[dict(rows[0],events=[dict(
+                action="serve",status="likely",time_s=30)])])
+        with self.assertRaises(ValueError):
+            worker.render(dest,"Demo",journal=self.video,replay=replay)
+
+    def test_pilot_stops_before_full_scan(self):
+        def nothing(video, folder, *args):
+            folder.mkdir(exist_ok=True)
+            for name in ("a.json","b.json"):
+                (folder/name).write_text("[]")
+            return ([],[])
+        with patch.object(worker,"probe",return_value=650), \
+             patch.object(worker,"read_part",side_effect=nothing), \
+             patch.object(worker,"analyze") as analyze:
+            worker.run_job(self.job)
+            self.assertEqual(worker.read(self.job/"state.json")["state"],"inspect")
+            analyze.assert_not_called()
+
+    def test_corrupt_response_is_not_cached_or_given_to_other_side(self):
+        p = self.job/"part-002"
+        p.mkdir()
+        (p/"a.json").write_text(json.dumps([rally(0)]))
+        bad = [dict(rally(0), after=[0,0])]
+        with patch.object(reader,"sheets",return_value=[]), \
+             patch.object(reader,"read_images",side_effect=[bad,[rally(0)]]) as fetch:
+            self.assertEqual(reader.read_part(self.video,p,0,20,90,""),[[rally(0)]]*2)
+            self.assertEqual(fetch.call_count,2)
+            self.assertEqual(worker.read(p/"b.json"),[rally(0)])
+        reader.check_part([],0,20,90)
+        reader.check_part([dict(rally(0),end=None,after=None)],0,20,90)
+        for rows in ([rally(0),rally(2)], [dict(rally(0),end=None),rally(1)], [None]):
+            with self.assertRaises(ValueError):
+                reader.check_part(rows,0,30,90)
+
+    def test_long_rally_expands_context_without_changing_original(self):
+        p = self.parts[1]
+        original = json.dumps([dict(rally(1),end=None,after=None)])
+        (p/"a.json").write_text(original)
+        with patch.object(reader,"read_part",return_value=([rally(1)],[])) as read:
+            reader.recover(self.video, p, 100, "")
+            self.assertGreater(read.call_args.kwargs["tail"], 22)
+        self.assertEqual((p/"a.json").read_text(),original)
+        rows, issues = worker.join(self.parts,"a",100)
+        self.assertEqual(issues[0]["reason"],"tail")
+        self.assertTrue(rows[-1]["review"])
+        self.assertEqual(rows[-1]["after"], [2,0])

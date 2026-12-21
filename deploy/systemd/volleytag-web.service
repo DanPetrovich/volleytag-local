@@ -1,0 +1,16 @@
+[Unit]
+Description=VolleyTag local match dashboard
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/Projects/volleytag-local
+Environment="PATH=%h/Projects/volleytag-local/.venv-night/bin:/usr/local/bin:/usr/bin:/bin"
+UMask=0077
+NoNewPrivileges=true
+ExecStart=%h/Projects/volleytag-local/.venv-night/bin/python -u night_server.py
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

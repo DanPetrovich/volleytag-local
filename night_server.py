@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+"""Loopback-only submission and review UI. No generic filesystem or private log access."""
+
+from html import escape
+from http.server import ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import re
+import sys
+import threading
+from urllib.parse import parse_qs
+
+from range_server import RangeRequestHandler
+
+ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT/"vision"))
+from night_worker import DEFAULT, QUEUE, enqueue, read, atomic
+from paired_review import RESULTS
+
+SERVICE_PORT = 18765
+JOB = r"vision/runs/night-queue/\d{8}-\d{6}-[a-f0-9]{8}"
+PRIVATE = re.compile(rf"{JOB}/(?:source\.mp4|morning/(?:index\.html|answers\.json|highlights\.mp4|extended\.mp4))")
+WRITES = threading.Lock()
+LABELS = dict(wait="В очереди", source="Получаю запись", pilot="Проверяю фрагмент",
+              review="Разбираю игру", focus="Проверяю крупные кадры", export="Собираю нарезку", ready="Готово",
+              inspect="Проба не пройдена. Нужна проверка записи и номера игрока.",
+              error="Обработка остановлена")
+
+
+def review_data(path):
+    html = path.read_text(encoding="utf-8")
+    return json.loads(html.split('id="data" type="application/json">', 1)[1].split("</script>", 1)[0])
+
+
+def validate_answers(data, body):
+    if (body.get("kind") != "volleytag.paired-decisions" or body.get("schema_version") != 1
+            or data["lock"] != body.get("lock") or not isinstance(body.get("answers"), dict)
+            or set(body)-{"kind","schema_version","answers","lock","review_seconds"}
+            or type(body.get("review_seconds", 0)) is not int or body.get("review_seconds", 0) < 0):
+        raise ValueError("invalid review version")
+    allowed = {}
+    grades = {a+"/"+r for a,items in RESULTS.items() for r in items}
+    for row in data["rows"]:
+        allowed[row["id"]+".winner"] = {"player","team","opponent","error","unknown"}
+        for s in row["slots"]:
+            choices = {k for k in ("a","b","h") if (s.get(k) or {}).get("result")}
+            allowed[s["id"]] = grades | choices | {"none","unsure"}
+    if any(not isinstance(v,str) or v not in allowed.get(k,()) for k,v in body["answers"].items()):
+        raise ValueError("invalid answer")
+
+
+def dashboard():
+    template = (ROOT/"web/night.html").read_text(encoding="utf-8")
+    cards = []
+    for path in sorted(QUEUE.glob("*/job.json"),reverse=True):
+        job = path.parent
+        name = escape(read(path)["title"])
+        state = read(job/"state.json") if (job/"state.json").exists() else {"state":"wait"}
+        key = state["state"]
+        text = LABELS[key]
+        links = ""
+        if key == "ready":
+            s = state["summary"]
+            text = (f'{s["visible"]["rallies"]} розыгрышей · {s["union"]["rallies"]} с возможным участием'
+                    f' · {s["contacts"]["rallies"]} для проверки касаний')
+            base = "/"+job.as_posix()+"/morning/"
+            links = f'<a href="{base}index.html#priority">Открыть разбор</a>'
+            if s.get("focus_error"):
+                text += " · дополнительный просмотр не завершён"
+            if "replay" in s:
+                found = int(s["replay"]["found"])
+                text += f' · ещё {found} после повтора'
+                if found:
+                    links += f'<a href="{base}index.html#zoom">Новые моменты · {found}</a>'
+            if (job/"morning/extended.mp4").exists():
+                links += f'<a href="{base}extended.mp4">MP4 с повтором</a>'
+            if (job/"morning/highlights.mp4").exists():
+                links += f'<a href="{base}highlights.mp4">Исходная нарезка</a>'
+        elif key in ("review","pilot"):
+            done = len(list(job.glob("part-*/[ab].json")))
+            text += f' · {done} из {2*int(state["count"])} просмотров'
+        elif key == "error":
+            text += " · " + LABELS.get(state.get("step"),"") + " · " + escape(state.get("error",""))
+        cards.append(f'<article><b>{name}</b><p>{text}</p>{links}</article>')
+    empty = "<p>Здесь появятся твои матчи и ссылки на разбор.</p>"
+    return template.replace("__HINTS__", escape(DEFAULT)).replace("__GAMES__", "".join(cards) or empty)
+
+
+class Handler(RangeRequestHandler):
+    def trusted(self):
+        port = self.server.server_port
+        return self.headers.get("Host") in {f"127.0.0.1:{port}",f"localhost:{port}"}
+
+    def do_GET(self):
+        if not self.trusted():
+            self.send_error(403)
+            return
+        if self.path == "/":
+            data = dashboard().encode()
+            self.send_response(200)
+            self.send_header("Content-Type","text/html; charset=utf-8")
+            self.send_header("Content-Length",str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        # Dispatch only to the allowlisted file handler, never the main app's routes.
+        with_file = self.send_head()
+        if with_file:
+            with with_file:
+                self.copyfile(with_file, self.wfile)
+
+    def send_head(self):
+        rel = self.path[1:]
+        path = ROOT/rel
+        if (not self.trusted() or not PRIVATE.fullmatch(rel)
+                or path != path.resolve() or not path.is_file()):
+            self.send_error(404)
+            return None
+        return super().send_head()
+
+    def do_POST(self):
+        if not self.trusted() or self.headers.get("Origin") != "http://"+self.headers["Host"]:
+            self.send_error(403)
+            return
+        try:
+            n = int(self.headers["Content-Length"])
+            if not 0 < n <= 131072:
+                raise ValueError("invalid size")
+            raw = self.rfile.read(n).decode()
+            if self.path == "/queue":
+                fields = parse_qs(raw,max_num_fields=4)
+                with WRITES:
+                    enqueue(fields["url"][0], fields["title"][0], fields["hints"][0],
+                            fields.get("focus") == ["yes"])
+                self.send_response(303)
+                self.send_header("Location","/")
+                self.end_headers()
+                return
+            if self.path != "/api/save-dataset-audit":
+                raise ValueError("unknown route")
+            body = json.loads(raw)
+            rel = body.pop("auditPath")
+            path = ROOT/rel
+            if not PRIVATE.fullmatch(rel) or path.name != "answers.json" or path != path.resolve():
+                raise ValueError("invalid review path")
+            with WRITES:
+                data = review_data(path.with_name("index.html"))
+                if data["target"] != rel:
+                    raise ValueError("wrong target")
+                validate_answers(data,body)
+                if path.exists() and read(path)["lock"] != body["lock"]:
+                    raise ValueError("stale decisions")
+                atomic(path,body)
+            self.send_json(200, {"ok":True,"path":rel})
+        except (ValueError,TypeError,KeyError,OSError,IndexError,AttributeError):
+            self.send_json(400, {"ok":False,"error":"Проверь ссылку, название и версию разбора."})
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    os.chdir(ROOT)
+    ThreadingHTTPServer(("127.0.0.1", SERVICE_PORT), Handler).serve_forever()

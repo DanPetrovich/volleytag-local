@@ -1,4 +1,5 @@
 .venv-vision/
+.venv-night/
 vision/runs/
 /runs/
 

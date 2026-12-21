@@ -155,20 +155,26 @@ const Scouting = (() => {
     host.replaceChildren(...hints, guide);
   }
 
-  const isPoint = ({action, result}) =>
+  const isPoint = ({action, result, grade_status}) => grade_status !== "check" && (
     (action === "attack" && result === "kill") ||
     (action === "serve" && result === "ace") ||
-    (action === "block" && result === "point");
+    (action === "block" && result === "point"));
 
   // Return counts so callers can pool several sets before dividing. No denominator => no rate.
   function stats(events) {
     const counts = {points: 0};
     for (const [key, choices] of Object.entries(results)) {
-      counts[key] = {total: 0};
+      counts[key] = {total: 0, pending: 0};
       for (const grade of Object.keys(choices)) counts[key][grade] = 0;
     }
-    for (const {action, result, status} of events) {
+    for (const {action, result, status, grade_status} of events) {
       if (status === "check") continue;
+      if (grade_status === "check" && Object.hasOwn(results, action) &&
+          (result == null || Object.hasOwn(results[action], result))) {
+        counts[action].total++;
+        counts[action].pending++;
+        continue;
+      }
       if (!Object.hasOwn(results, action) || !Object.hasOwn(results[action], result)) {
         throw new Error("Неизвестное действие или оценка");
       }
@@ -190,12 +196,13 @@ const Scouting = (() => {
 
   function metrics(events) {
     const {points, attack: a, reception: r, set: s, freeball, free_return, cover, save} = stats(events);
-    const ratio = (value, n) => n ? value + "/" + n + " (" + Math.round(100 * value / n) + "%)" : "—";
+    const ratio = (value, n, pending=0) => n ? value + "/" + n + " (" +
+      Math.round(100 * value / n) + "%)" + (pending ? " · уточнить " + pending : "") : "—";
     return [
-      ["Очки", points], ["Реализация атаки", ratio(a.kills, a.total)],
-      ["Эффективность атаки", ratio(a.kills - a.losses, a.total)],
-      ["Приём # и +", ratio(r.positive, r.total)], ["Есть выбор #, + и !", ratio(r.options, r.total)],
-      ["Удобные передачи", ratio(s.attackable, s.total)], ["Свободные мячи", freeball.total],
+      ["Очки", points], ["Реализация атаки", ratio(a.kills, a.total, a.pending)],
+      ["Эффективность атаки", a.pending ? "Уточнить исходы" : ratio(a.kills - a.losses, a.total)],
+      ["Приём # и +", ratio(r.positive, r.total-r.pending)], ["Есть выбор #, + и !", ratio(r.options, r.total-r.pending)],
+      ["Удобные передачи", ratio(s.attackable, s.total-s.pending)], ["Свободные мячи", freeball.total],
       ["Перекидки", free_return.total], ["Страховки", cover.total], ["Спасения", save.total]
     ];
   }

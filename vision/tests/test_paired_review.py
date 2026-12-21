@@ -67,6 +67,15 @@ class PairedReviewTest(unittest.TestCase):
         self.assertEqual(len(rows), 3)
         self.assertIsNone(rows[1]["b"])
 
+    def test_confirmed_action_with_uncertain_result_only_needs_grade_review(self):
+        x = dict(event(11, None, "attack"), grade_status="check")
+        a = pr.validate([rally(10, 0, x, event(14, "defended", "attack"))])
+        rows = pr.compare(a, copy.deepcopy(a))
+        self.assertEqual(rows[0]["flags"], ["grade"])
+        self.assertEqual(pr.summary(rows)["contacts"]["rallies"], 0)
+        with self.assertRaises(ValueError):
+            pr.validate([rally(10, 0, dict(x,grade_status="typo"))])
+
     def test_grade_only_and_contact_only_have_different_costs(self):
         a = [rally(1, 0, event(2)), rally(20, 1)]
         b = [rally(1, 0, event(2, "perfect")), rally(20, 1, event(21))]

@@ -12,19 +12,25 @@ const PairReview = ((Scouting) => {
     // Include both the raw predictions and the versions counted in statistics.
     const outcomes = new Set();
     for (const events of views) {
-      for (const subset of [events, events.filter(e => e.status !== "check")])
-        outcomes.add(subset.some(Scouting.isPoint) ? "point" : subset.length ? "touch" : "none");
+      if (events.some(e => Scouting.isPoint({action:e.action,result:e.result}))) outcomes.add("point");
+      const counted = events.filter(e => e.status !== "check");
+      outcomes.add(counted.some(Scouting.isPoint) ? "point" : counted.length ? "touch" : "none");
+      if (events.length && !counted.length) outcomes.add("touch");
     }
     return outcomes.size > 1;
   }
   const filters = {
     priority: ["Участие и очки", priority],
+    zoom: ["Нашлись при повторе", r => r.slots.some(s => s.zoom)],
+    missing: ["Только в журнале", r => !!r.journal?.length && !sources(r).length],
+    extra: ["Только у ИИ", r => r.journal?.length === 0 && !!sources(r).length],
+    uncertain: ["Могли пропустить", r => attention(r) && !sources(r).length],
     contact: ["Касания", attention],
     grade: ["Оценки", r => r.flags.includes("grade")],
     review: ["Вся проверка", r => !!r.flags.length],
     selected: ["С участием", r => !!sources(r).length],
     play: ["Без одиночных подач", r => sources(r).some(e => e.action !== "serve")],
-    points: ["Очки ИИ", r => sources(r).some(Scouting.isPoint)],
+    points: ["Возможные очки", r => sources(r).some(e => Scouting.isPoint({action:e.action,result:e.result}))],
     journal: ["ИИ 1 и журнал", r => r.different],
     all: ["Все", () => true]
   };
@@ -57,7 +63,7 @@ const PairReview = ((Scouting) => {
       const [action,result] = v.split("/");
       return {action,result};
     }
-    return {...s[v], status:"likely"};
+    return {...s[v], status:"likely", grade_status:"likely"};
   }
   const done = (r, answers) => r.slots.every(s => !!answers[s.id]) &&
     (!r.flags.includes("winner") || !!answers[winnerKey(r)]);
@@ -76,7 +82,8 @@ function startPairedReview() {
   const reasons = {contact:"Состав действий", check:"Нужен повтор", boundary:"Границы или счёт",
     gap:"Скачок счёта перед подачей", grade:"Разная оценка", winner:"Кто выиграл очко"};
   const describe = e => e ? Scouting.names[e.action] + " · " +
-    (Scouting.results[e.action]?.[e.result] || "без оценки") : "Нет отметки";
+    (Scouting.results[e.action]?.[e.result] || "без оценки") +
+    (e.grade_status === "check" && e.result ? " (оценка?)" : "") : "Нет отметки";
   const el = (tag, text, cls = "") => {
     const n = document.createElement(tag);
     n.className = cls;
@@ -157,9 +164,12 @@ function startPairedReview() {
       "Касания · " + events.length);
     card("Личные очки",m.points,"Атака " + m.attack.kills + " · блок " + m.block.point + " · эйсы " + m.serve.ace);
     card("Реализация атаки",ratio(m.attack.kills,m.attack.total),
-      m.attack.kills + " из " + m.attack.total + " · КПД " + ratio(m.attack.kills-m.attack.losses,m.attack.total));
-    card("Приём # и +",ratio(m.reception.positive,m.reception.total),
-      m.reception.positive + " из " + m.reception.total + " · с выбором " + m.reception.options);
+      m.attack.kills + " из " + m.attack.total + (m.attack.pending ?
+        " · уточнить " + m.attack.pending : " · КПД " + ratio(m.attack.kills-m.attack.losses,m.attack.total)));
+    const graded = m.reception.total-m.reception.pending;
+    card("Приём # и +",ratio(m.reception.positive,graded),
+      m.reception.positive + " из " + graded + " · с выбором " + m.reception.options +
+      (m.reception.pending ? " · уточнить " + m.reception.pending : ""));
     const compare = $("compare");
     compare.replaceChildren();
     const columns = ["a","b",...(joint ? ["h"] : [])].map(k => rows.flatMap(r =>
@@ -175,6 +185,7 @@ function startPairedReview() {
     const scores = columns.map(col => Scouting.metrics(col));
     scores[0].forEach(([name],i) => line("td",[name,...scores.map(c => c[i][1])]));
     const unsure = rows.flatMap(r => r.slots).filter(s => answers[s.id] === "unsure").length;
+    const pending = events.filter(e => e.grade_status === "check").length;
     const conflicts = rows.filter(r => {
       const pts = active(r).filter(Scouting.isPoint).length;
       const src = r.a || r.b;
@@ -185,9 +196,10 @@ function startPairedReview() {
     $("warning").textContent = [
       data.summary.unassigned ? "Не привязано отметок журнала по матчу · " + data.summary.unassigned : "",
       unsure ? "Не различить · " + unsure : "",
+      pending ? "Учтены действия без подтверждённой оценки · " + pending : "",
       conflicts.length ? "Проверь личные очки в №" + conflicts.map(number).join(", ") : ""
     ].filter(Boolean).join(" · ");
-    $("info").textContent = "Учтены уверенные оценки. Сохранено решений по матчу · " +
+    $("info").textContent = "Учтены уверенные действия. Сохранено решений по матчу · " +
       Object.keys(answers).length + ". " + (joint ? "Сравнение с журналом добавлено после фиксации обеих версий." : "");
   };
 
@@ -288,6 +300,9 @@ function startPairedReview() {
       notes.append(el("p",labels[k] + " · " + score(r) + " · " + winners[r.scorer],"ice"),el("p",r.note || ""));
       for (const e of r.events) notes.append(el("p",precise(e.time_s) + " · " + e.note));
     }
+    if (current.replay) {
+      notes.append(el("p","Повтор на крупных кадрах","ice"),el("p",current.replay));
+    }
     for (const [i,s] of current.slots.entries()) {
       const box = el("article","");
       const active = chosen(s,answers);
@@ -310,6 +325,14 @@ function startPairedReview() {
         box.append(b);
         if (e?.result) input.add(new Option(labels[key] + " · " + describe(e),key));
       }
+      if (s.zoom) {
+        const e = s.zoom;
+        const b = button("",() => preview(e));
+        b.className = "choice";
+        b.append(el("span","Повтор"),el("b",Scouting.names[e.action] +
+          (e.status === "check" ? " ?" : "")),el("small",precise(e.time_s)));
+        box.append(b,el("small",e.note));
+      }
       input.add(new Option("Нет моего касания","none"));
       input.add(new Option("Не различить · исключить","unsure"));
       for (const [action,values] of Object.entries(Scouting.results)) {
@@ -320,7 +343,7 @@ function startPairedReview() {
         input.append(group);
       }
       input.value = val || "";
-      const guide = () => Scouting.showGuide($("guide"), [active,s.a,s.b,s.h]);
+      const guide = () => Scouting.showGuide($("guide"), [active,s.a,s.b,s.h,s.zoom]);
       if (!i) guide();
       input.onfocus = guide;
       input.onchange = () => save(s,input.value);
@@ -372,6 +395,7 @@ function startPairedReview() {
     $("rally").textContent = "№" + number(r) + " · Партия " + r.set;
     $("score").textContent = score(r.a || r.b);
     const flags = r.flags.map(f => reasons[f]);
+    if (r.slots.some(s => s.zoom)) flags.push("Найдено при повторе · уточни действие и исход");
     if (r.different) flags.push("Расхождение с журналом");
     $("reason").textContent = flags.join(" · ") || "Оба просмотра совпали";
     focus = r.slots[0].a || r.slots[0].b;
@@ -397,11 +421,16 @@ function startPairedReview() {
     for (const r of scope()) {
       for (const s of r.slots) {
         const e = chosen(s,answers);
-        const t = e?.time_s ?? s.a?.time_s ?? s.b?.time_s ?? s.h?.time_s;
+        const t = e?.time_s ?? s.a?.time_s ?? s.b?.time_s ?? s.zoom?.time_s ?? s.h?.time_s;
         lines.push([r.set,number(r),score(r.a || r.b),t ?? "",describe(s.a),describe(s.b),
           joint ? describe(s.h) : "",answers[s.id] || "",describe(e),e && Scouting.isPoint(e) ? 1 : 0,
           winners[answers[winnerKey(r)]] || ""]);
       }
+    }
+    if (data.summary.replay) {
+      lines[0].push("Гипотеза при повторе");
+      scope().flatMap(r => r.slots).forEach((s,i) =>
+        lines[i+1].push(s.zoom ? Scouting.names[s.zoom.action] : ""));
     }
     const str = lines.map(r => r.map(v => '"' + String(v).replaceAll('"','""') + '"').join(";")).join("\r\n");
     const a = document.createElement("a");
@@ -412,6 +441,7 @@ function startPairedReview() {
   }
   $("export").onclick = csv;
   $("reel").hidden = !data.reel;
+  if (data.extended) $("extended").hidden = false;
   $("title").textContent = document.title = data.title;
   $("match").textContent = sets.map(n => {
     const r = data.rows.filter(row => row.set === n).at(-1);

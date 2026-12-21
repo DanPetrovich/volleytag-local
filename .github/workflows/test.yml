@@ -19,7 +19,7 @@ jobs:
         with:
           node-version: "22"
       - name: Compile Python sources
-        run: python -m compileall -q range_server.py vision
+        run: python -m compileall -q range_server.py night_server.py vision
       - name: Run temporal route regression tests
         run: python -m unittest discover -s vision/tests -p 'test_*.py' -v
       - name: Run evaluation schema checks

@@ -63,7 +63,10 @@ def validate(rows):
             last = t
             if (not isinstance(a, str) or a not in RESULTS or "result" not in e
                     or status not in ("likely", "check")
-                    or not (r in RESULTS[a] or (r is None and status == "check"))
+                    or e.get("grade_status", "likely") not in ("likely", "check")
+                    or (a == "other" and status != "check")
+                    or not (r in RESULTS[a] or (r is None and (
+                        status == "check" or e.get("grade_status") == "check")))
                     or not isinstance(e.get("note"), str) or not e["note"].strip()):
                 raise ValueError(f"invalid grade or missing evidence at rally {i}")
             x, y = e.get("x"), e.get("y")
@@ -126,7 +129,8 @@ def compare(left, right):
         if len(pairs) != len(x) or len(pairs) != len(y) or any(
                 x[u]["action"] != y[v]["action"] for u, v in pairs):
             flags.append("contact")
-        if any(grade(x[u]) != grade(y[v]) and x[u]["action"] == y[v]["action"] for u, v in pairs):
+        if (any(grade(x[u]) != grade(y[v]) and x[u]["action"] == y[v]["action"] for u, v in pairs)
+                or any(e.get("grade_status") == "check" for e in x+y)):
             flags.append("grade")
         if any(e["status"] == "check" for e in x+y) or any(r.get("review") for r in src):
             flags.append("check")
@@ -331,12 +335,31 @@ def snapshot(folder):
     return data, frozen
 
 
-def render(folder, title, journal=None):
+def add_replays(rows, replay):
+    """Add separate suggestions after the two-reader comparison. Never assign a grade."""
+    for r in rows:
+        item = replay.get(r["id"])
+        if not item:
+            continue
+        if r["slots"]:
+            raise ValueError("review already has a contact")
+        r["replay"] = item["note"]
+        for e in item["events"]:
+            proposal = dict(time_s=e["time_s"], action=e["action"], status=e["status"],
+                            grade_status="check", result=None, note=item["note"])
+            r["slots"].append(dict(a=None, b=None, zoom=proposal))
+
+
+def render(folder, title, journal=None, replay=None):
     """Write a private page once. Keep any existing decisions tied to the exact data."""
     target = local(folder/"answers.json", ".json")
     data, frozen = snapshot(folder)
     rows = data["rows"]
     outside = []
+    if replay:
+        if journal:
+            raise ValueError("keep the journal comparison separate from supplemental suggestions")
+        add_replays(rows, replay)
     if journal:
         local(journal, ".json")
         outside = journal_slots(rows, read(journal))
@@ -346,10 +369,12 @@ def render(folder, title, journal=None):
         for n, s in enumerate(row["slots"], 1):
             s["id"] = f'{row["id"]}.{n}'
     result = summary(rows)
+    if replay:
+        result["replay"] = dict(checked=len(replay), found=sum(bool(p["events"]) for p in replay.values()))
     result["unassigned"] = len(outside)
     lock = hashlib.sha256(encode([frozen, rows, outside]).encode()).hexdigest()
     view = dict(title=title, video="/" + quote(data["video"]), target=target,
-                reel=(folder/"highlights.mp4").is_file(),
+                reel=(folder/"highlights.mp4").is_file(), extended=(folder/"extended.mp4").is_file(),
                 lock=lock, rows=rows, outside=outside, summary=result)
     html = (WEB/"paired-review.html").read_text()
     for name in ("scouting.js", "paired-review.js"):

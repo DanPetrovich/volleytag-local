@@ -1,0 +1,15 @@
+[Unit]
+Description=VolleyTag nightly paired review queue
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/Projects/volleytag-local
+Environment="PATH=%h/Projects/volleytag-local/.venv-night/bin:/usr/local/bin:/usr/bin:/bin"
+UMask=0077
+NoNewPrivileges=true
+ExecStart=%h/Projects/volleytag-local/.venv-night/bin/python -u vision/night_worker.py run
+Nice=10
+MemoryMax=2400M
+CPUQuota=230%
+TimeoutStartSec=7h
