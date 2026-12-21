@@ -16,15 +16,22 @@ from export_personal_reel import command
 import personal_rallies as pr
 from visual_shortlist import proposals, sheets
 
+PASS = ("perfect", "positive", "limited", "negative", "overpass", "error")
 RESULTS = {
-    "reception": ("perfect", "positive", "negative", "error"),
-    "attack": ("kill", "in_play", "blocked", "error"),
+    "reception": PASS,
+    "attack": ("kill", "positive", "covered", "defended", "in_play", "blocked", "error"),
     "serve": ("ace", "out_of_system", "in_play", "error"),
     "block": ("point", "touch", "blockout"),
-    "defense": ("perfect", "in_play", "error"),
+    "defense": ("perfect", "positive", "in_play", "overpass", "error"),
+    "set": ("perfect", "positive", "negative", "overpass", "error"),
+    "freeball": PASS,
+    "free_return": ("in_play", "error"),
+    "cover": ("perfect", "in_play", "error"),
+    "save": ("in_play", "error"),
     "other": (),
 }
 TEMPLATE = Path(__file__).resolve().parents[1] / "web/action-draft.html"
+GUIDE = TEMPLATE.parents[1] / "docs/scouting.md"
 
 
 def blind(queue):
@@ -111,7 +118,7 @@ def assemble(queue, batches):
                 event["status"] = "check"
             save = decision.get("successful_save") if decision else None
             if (save is not None and event["action"] == "defense"
-                    and save != (event["result"] in ("perfect", "in_play"))):
+                    and save != (event["result"] in ("perfect", "positive", "in_play"))):
                 event["status"] = "check"
         item["review"] = ((decision is None and selected != bool(events))
                           or any(e["status"] == "check" for e in events))
@@ -140,6 +147,7 @@ def prepare(queue, work, batch_size, render=False):
     clips = blind(queue)
     work.mkdir(parents=True, exist_ok=False)
     write(work / "clips.json", clips)
+    (work / "scouting.md").write_text(GUIDE.read_text(encoding="utf-8"), encoding="utf-8")
     if render:
         sheets(clips, work / "sheets")
     cards = clips["cards"]
@@ -200,7 +208,11 @@ def report(queue, work, output, set_number, review_reel=False):
             elapsed += window["window_end_s"] - window["window_start_s"]
     video = quote(os.path.relpath(data["video"], pr.local(output)), safe="/")
     payload = json.dumps(dict(data, video=video), ensure_ascii=False, allow_nan=False).replace("<", "\\u003c")
-    html = TEMPLATE.read_text(encoding="utf-8").replace("__VOLLEYTAG_DRAFT__", payload)
+    # Keep exported HTML self-contained, including the same labels as the live tagger.
+    scouting = TEMPLATE.with_name("scouting.js").read_text(encoding="utf-8")
+    html = TEMPLATE.read_text(encoding="utf-8").replace(
+        '<script src="scouting.js"></script>', f"<script>{scouting}</script>"
+    ).replace("__VOLLEYTAG_DRAFT__", payload)
     if windows:
         output.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=output.parent) as folder:

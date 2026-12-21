@@ -8,9 +8,30 @@ const vm = require("node:vm");
 const { webcrypto } = require("node:crypto");
 
 const read = file => readFileSync(join(__dirname, "../../web", file), "utf8");
+const scouting = read("scouting.js");
 const app = read("app.js");
-const ids = [...read("index.html").matchAll(/\bid="([^"]+)"/g)].map(match => match[1]);
+const html = read("index.html");
+const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map(match => match[1]);
 const row = { id: "old-1", action: "attack", result: "kill", set: 1, player: 51, timestamp: 14.5 };
+
+test("the sheet bridge preserves new roles and keeps the existing match column order", () => {
+  const rows = {};
+  const ss = {getSheetByName: name => ({
+    getLastRow: () => 1,
+    getRange: () => ({setValues: values => { rows[name] = values; }})
+  })};
+  const code = readFileSync(join(__dirname, "../../google-apps-script/Code.gs"), "utf8");
+  const sandbox = vm.createContext({SpreadsheetApp: {getActiveSpreadsheet: () => ss}});
+  vm.runInContext(code, sandbox);
+  const events = [row, {...row, action: "free_return", result: "in_play"},
+    {...row, action: "set", result: "positive"}, {...row, action: "defense", result: "positive"},
+    {...row, action: "cover", result: "in_play"}];
+  sandbox.upsertMatch_({id: "test"}, events);
+  const [match] = rows["Матчи"];
+  assert.equal(match.length, 26);
+  assert.deepEqual([match[6], match[7], match[8], match[22], match[24]], [1, 1, 1, 1, 1]);
+  assert.deepEqual(Array.from(rows["События"], r => r[6]), events.map(e => e.action));
+});
 
 // Run the actual event handlers without browser storage, a microphone, or network access.
 function session(match, storage = new Map(), overrides = {}) {
@@ -19,13 +40,15 @@ function session(match, storage = new Map(), overrides = {}) {
     addEventListener(type, handler) { this[type] = handler; }
   });
   const els = Object.fromEntries(ids.map(id => [id, node(id)]));
+  const buttons = [...html.matchAll(/data-action="(\w+)" data-result="(\w+)"/g)]
+    .map(([, action, result]) => ({...node(action), dataset: {action, result}}));
   els.playerNumber.value = "51";
   els.setNumber.value = "1";
   els.voiceOffset.value = "2";
   const document = {
     ...node("document"), activeElement: { tagName: "BODY" },
     querySelector: s => els[s.slice(1)] || node(s),
-    querySelectorAll: s => s === "[id]" ? Object.values(els) : []
+    querySelectorAll: s => s === "[id]" ? Object.values(els) : s === "[data-action]" ? buttons : []
   };
   const localStorage = {
     getItem: key => storage.get(key) ?? null,
@@ -37,10 +60,60 @@ function session(match, storage = new Map(), overrides = {}) {
     URLSearchParams, Blob, crypto: webcrypto, setTimeout() {}, clearTimeout() {}, ...overrides
   });
   const run = script => vm.runInContext(script, context);
+  run(scouting);
   run(app);
   const load = data => els.importJson.change({ target: { files: [{ text: async () => JSON.stringify(data) }] } });
-  return { context, document, els, run, load, storage };
+  return { context, document, els, run, load, storage, buttons };
 }
+
+test("the manual panel can record every supported grade, reload and export unchanged", async () => {
+  const s = session("full");
+  assert.match(html, /src="scouting.js"[\s\S]*src="app.js"/);
+  const labels = require("../../web/scouting.js").results;
+  const tabs = [...html.matchAll(/data-tag-tab="(\w+)"/g)].map(m => m[1]);
+  assert.deepEqual(tabs.sort(), Object.keys(labels).sort());
+  const expected = Object.entries(labels).flatMap(([action, results]) =>
+    Object.keys(results).map(result => action + "/" + result));
+  const actual = s.buttons.map(({dataset}) => dataset.action + "/" + dataset.result);
+  assert.deepEqual(actual.slice().sort(), expected.sort());
+  for (const button of s.buttons) button.click();
+  const reopened = session("full", s.storage);
+  reopened.run("download = (_, content) => { globalThis.backup = JSON.parse(content); }");
+  reopened.els.exportJson.click();
+  const fresh = session("new");
+  await fresh.load(reopened.context.backup);
+  assert.deepEqual(JSON.parse(fresh.run("JSON.stringify(events.map(e => e.action + '/' + e.result))")), actual);
+});
+
+test("separates second touches and returns from attacks, digs and serve reception", () => {
+  const s = session("roles");
+  const mark = (action, result) => s.buttons.find(b =>
+    b.dataset.action === action && b.dataset.result === result).click();
+  mark("free_return", "in_play");
+  mark("free_return", "error");
+  mark("set", "positive");
+  mark("save", "in_play");
+  mark("cover", "perfect");
+  mark("freeball", "perfect");
+  assert.equal(s.els.attackRate.textContent, "—");
+  assert.equal(s.els.defenseRate.textContent, "—");
+  assert.equal(s.els.positiveReception.textContent, "—");
+  assert.equal(s.els.totalPoints.textContent, 0);
+  assert.equal(s.els.setRateDetail.textContent, "1 из 1");
+  assert.equal(s.els.free_returnCount.textContent, 2);
+  mark("attack", "kill");
+  mark("attack", "blocked");
+  mark("attack", "covered");
+  assert.equal(s.els.attackRateDetail.textContent, "1 из 3");
+  assert.equal(s.els.attackEfficiency.textContent, "0%");
+  assert.equal(s.els.totalPoints.textContent, 1);
+  for (const result of ["perfect", "positive", "limited", "negative", "overpass", "error"]) mark("reception", result);
+  assert.equal(s.els.positiveReceptionDetail.textContent, "2 из 6");
+  assert.equal(s.els.receptionOptionsDetail.textContent, "3 из 6");
+  for (const result of ["perfect", "positive", "in_play", "overpass", "error"]) mark("defense", result);
+  assert.equal(s.els.defenseRateDetail.textContent, "3 из 5");
+  assert.equal(s.els.perfectDefenseDetail.textContent, "1 из 5");
+});
 
 test("legacy keys remain readable, new sessions isolate events and metadata", () => {
   const storage = new Map([

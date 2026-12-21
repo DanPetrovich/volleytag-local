@@ -1,13 +1,9 @@
 "use strict";
 
 const ReplayData = (() => {
-  const results = {
-    reception: ["perfect", "positive", "negative", "error"],
-    attack: ["kill", "in_play", "blocked", "error"],
-    serve: ["ace", "out_of_system", "in_play", "error"],
-    block: ["point", "touch", "blockout"],
-    defense: ["perfect", "in_play", "error"]
-  };
+  const scouting = typeof module !== "undefined" ? require("./scouting.js") : Scouting;
+  const results = Object.fromEntries(Object.entries(scouting.results)
+    .map(([action, labels]) => [action, Object.keys(labels)]));
   const grades = Object.entries(results).flatMap(([action, codes]) => codes.map(code => action + "/" + code));
   const scorers = ["player", "team", "error", "opponent"];
   const eventAnswers = new Set(["ok", "wrong_player", "unsure", "skip", ...grades]);
@@ -132,7 +128,36 @@ const ReplayData = (() => {
     return {...payload.answers};
   }
 
-  return {merge, filters, readAnswers, local};
+  // Keep the blind draft intact. A point on the scoreboard cannot prove a contact.
+  function revised(rows, answers) {
+    const events = [], conflicts = [];
+    for (const row of rows) {
+      const decision = answers[row.id + "@point"];
+      const scorer = !decision || decision === "ok" ? row.point.scorer : decision;
+      const contacts = [];
+      for (const event of row.events) {
+        const answer = answers[row.id + "@" + event.time_s];
+        if (grades.includes(answer)) {
+          const [action, result] = answer.split("/");
+          contacts.push({action, result});
+        } else if (event.result && (answer === "ok" || (!answer && event.status === "likely"))) {
+          contacts.push({action: event.action, result: event.result});
+        }
+      }
+      const wins = contacts.filter(scouting.isPoint);
+      const ourPoint = row.point.after[1] > row.point.before[1];
+      if (wins.length && (!ourPoint || scorer !== "player" || wins.length !== 1)) {
+        conflicts.push(row.index);
+        events.push(...contacts.filter(e => !wins.includes(e)));
+      } else {
+        if (!wins.length && scorer === "player") conflicts.push(row.index);
+        events.push(...contacts);
+      }
+    }
+    return {events, conflicts};
+  }
+
+  return {merge, filters, readAnswers, revised, local};
 })();
 
 if (typeof module !== "undefined") module.exports = ReplayData;

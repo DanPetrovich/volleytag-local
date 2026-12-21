@@ -5,14 +5,7 @@ const video = $("video");
 const params = new URLSearchParams(location.search);
 const source = params.get("src");
 const target = source?.replace(/\.json$/, "-answers.json");
-const names = {attack:"Атака", serve:"Подача", defense:"Защита", reception:"Приём", block:"Блок", other:"Другое"};
-const labels = {
-  attack: {kill:"Забил", in_play:"В игре", blocked:"В блок", error:"Ошибка"},
-  serve: {ace:"Эйс", out_of_system:"Выбитый приём", in_play:"В игре", error:"Ошибка"},
-  defense: {perfect:"Довёл до связки", in_play:"Поднял", error:"Не поднял"},
-  reception: {perfect:"Идеальный", positive:"Позитивный", negative:"Негативный", error:"Ошибка"},
-  block: {point:"Очко", touch:"Касание", blockout:"Блокаут"}
-};
+const {names, results: labels} = Scouting;
 const outcome = {
   player:"Очко №51", team:"Забил партнёр", error:"Ошибка соперника",
   opponent:"Очко соперника", unknown:"Автор неясен"
@@ -77,6 +70,13 @@ async function persist() {
 function refreshSaved() {
   const count = Object.keys(answers).length;
   status(count ? "Сохранено решений · " + count : "Твои решения сохраняются отдельно");
+  const {events, conflicts} = ReplayData.revised(rows, answers);
+  const metrics = $("#metrics");
+  metrics.replaceChildren();
+  for (const [name,value] of Scouting.metrics(events)) {
+    metrics.append(node("p",name + " · " + value));
+  }
+  if (conflicts.length) metrics.append(node("p","Сверь автора очка и действие в №" + conflicts.join(", "),"check"));
   for (const [i, row] of groups[filter].entries()) {
     const done = Boolean(answers[pointKey(row)]) && (row.events.length ?
       row.events.every(e => answers[ref(row,e)]) : Boolean(answers[ref(row)]));
@@ -339,6 +339,7 @@ function buildStats() {
   $("#total").textContent = graded.length;
   for (const [action, grades] of Object.entries(labels)) {
     const subset = graded.filter(e => e.action === action);
+    if (!subset.length) continue;
     const div = node("div","","options");
     div.append(filterButton(action,names[action],subset.length));
     for (const [result,text] of Object.entries(grades)) {

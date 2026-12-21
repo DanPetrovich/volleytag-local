@@ -79,42 +79,39 @@
     </section>
 
     <aside class="sidebar">
-      <section class="card summary">
-        <div class="section-title"><div><small>Игрок</small><h1>№ <span id="playerLabel">51</span></h1></div><div class="total-points"><b id="totalPoints">0</b><span>очков</span></div></div>
-        <div class="metric-grid">
-          <div><span>Позитивный приём</span><b id="positiveReception">—</b><small id="positiveReceptionDetail">0 из 0</small></div>
-          <div><span>Идеальный приём</span><b id="perfectReception">—</b><small id="perfectReceptionDetail">0 из 0</small></div>
-          <div><span>Атака</span><b id="attackRate">—</b><small id="attackRateDetail">0 из 0</small></div>
-          <div><span>Эффективность атаки</span><b id="attackEfficiency">—</b><small id="attackEfficiencyDetail">0 / 0</small></div>
-          <div><span>Давление подачей</span><b id="servePressure">—</b><small id="servePressureDetail">0 из 0</small></div>
-          <div><span>Ошибки подачи</span><b id="serveErrors">0</b><small id="serveErrorsDetail">0 подач</small></div>
-          <div><span>Защита поднята</span><b id="defenseRate">—</b><small id="defenseRateDetail">0 из 0</small></div>
-          <div><span>Защита доведена</span><b id="perfectDefense">—</b><small id="perfectDefenseDetail">0 из 0</small></div>
-        </div>
-      </section>
-
       <section class="tag-panel card" aria-label="Панель разметки">
         <nav class="tag-tabs" aria-label="Выбор действия">
-          <button class="active" data-tag-tab="reception">Приём</button>
-          <button data-tag-tab="attack">Атака</button>
-          <button data-tag-tab="serve">Подача</button>
-          <button data-tag-tab="block">Блок</button>
-          <button data-tag-tab="defense">Защита</button>
+          <button class="active" data-tag-tab="reception" aria-pressed="true">Приём</button>
+          <button data-tag-tab="attack" aria-pressed="false">Атака</button>
+          <button data-tag-tab="serve" aria-pressed="false">Подача</button>
+          <button data-tag-tab="block" aria-pressed="false">Блок</button>
+          <button data-tag-tab="defense" aria-pressed="false">Защита</button>
+          <button data-tag-tab="set" aria-pressed="false">Пас</button>
+          <button data-tag-tab="freeball" aria-pressed="false" title="Свободный мяч от соперника">Фрибол</button>
+          <button data-tag-tab="free_return" aria-pressed="false" title="Вынужденная перекидка через сетку">Возврат</button>
+          <button data-tag-tab="cover" aria-pressed="false">Страховка</button>
+          <button data-tag-tab="save" aria-pressed="false">Спасение</button>
         </nav>
         <article class="tag-group reception">
-          <header><span>Приём</span><small>Q · W · E · R</small></header>
-          <button data-action="reception" data-result="perfect" data-key="Q"><kbd>Q</kbd><b>Идеальный</b><span>точно в зону связки</span></button>
-          <button data-action="reception" data-result="positive" data-key="W"><kbd>W</kbd><b>Позитивный</b><span>все варианты атаки</span></button>
-          <button data-action="reception" data-result="negative" data-key="E"><kbd>E</kbd><b>Негативный</b><span>атака ограничена</span></button>
-          <button data-action="reception" data-result="error" data-key="R"><kbd>R</kbd><b>Ошибка</b><span>очко сопернику</span></button>
+          <header><span>Приём подачи</span><small>Варианты связки</small></header>
+          <button data-action="reception" data-result="perfect" data-key="Q"><kbd>Q</kbd><b>Идеальный #</b><span>вся атака, включая центр</span></button>
+          <button data-action="reception" data-result="positive" data-key="W"><kbd>W</kbd><b>Позитивный +</b><span>несколько вариантов в пределах 3 м</span></button>
+          <button data-action="reception" data-result="limited"><b>Ограниченный !</b><span>несколько вариантов из-за 3 м</span></button>
+          <button data-action="reception" data-result="negative" data-key="E"><kbd>E</kbd><b>Негативный −</b><span>один вынужденный вариант</span></button>
+          <button data-action="reception" data-result="overpass"><b>Переходящий /</b><span>сразу за сетку или только перекидка</span></button>
+          <button data-action="reception" data-result="error" data-key="R"><kbd>R</kbd><b>Ошибка =</b><span>приём стоил очка</span></button>
         </article>
 
         <article class="tag-group attack" hidden>
-          <header><span>Атака</span><small>A · S · D · F</small></header>
-          <button data-action="attack" data-result="kill" data-key="A"><kbd>A</kbd><b>Очко</b><span>результативная атака</span></button>
-          <button data-action="attack" data-result="in_play" data-key="S"><kbd>S</kbd><b>В игре</b><span>розыгрыш продолжился</span></button>
-          <button data-action="attack" data-result="blocked" data-key="D"><kbd>D</kbd><b>Блок</b><span>очко блоком соперника</span></button>
-          <button data-action="attack" data-result="error" data-key="F"><kbd>F</kbd><b>Ошибка</b><span>аут, сетка и другое</span></button>
+          <header><span>Атака</span><small>Попытка забить</small></header>
+          <button data-action="attack" data-result="kill" data-key="A"><kbd>A</kbd><b>Очко #</b><span>в том числе скидка или блок-аут</span></button>
+          <button data-action="attack" data-result="positive"><b>Давление +</b><span>контратака сорвана</span></button>
+          <button data-action="attack" data-result="covered"><b>Страховка !</b><span>свои подняли отскок от блока</span></button>
+          <button data-action="attack" data-result="defended"><b>Подняли −</b><span>соперник может атаковать</span></button>
+          <button data-action="attack" data-result="blocked" data-key="D"><kbd>D</kbd><b>В блок /</b><span>очко блоком соперника</span></button>
+          <button data-action="attack" data-result="error" data-key="F"><kbd>F</kbd><b>Ошибка =</b><span>аут, сетка, заступ</span></button>
+          <button data-action="attack" data-result="in_play" data-key="S"><kbd>S</kbd><b>В игре</b><span>без уточнения</span></button>
+          <p>Просто отправил мяч через сетку? Выбери «Возврат».</p>
         </article>
 
         <article class="tag-group serve" hidden>
@@ -133,11 +130,78 @@
         </article>
 
         <article class="tag-group defense" hidden>
-          <header><span>Защита</span><small>G · H · J</small></header>
+          <header><span>Защита</span><small>После атаки соперника</small></header>
           <button data-action="defense" data-result="perfect" data-key="G"><kbd>G</kbd><b>Довёл до связки</b><span>точная доводка для атаки</span></button>
-          <button data-action="defense" data-result="in_play" data-key="H"><kbd>H</kbd><b>Просто поднял</b><span>мяч остался в игре</span></button>
+          <button data-action="defense" data-result="positive"><b>Под атаку</b><span>можно организовать контратаку</span></button>
+          <button data-action="defense" data-result="in_play" data-key="H"><kbd>H</kbd><b>Просто поднял</b><span>мяч остался у нас</span></button>
+          <button data-action="defense" data-result="overpass"><b>Переходящий</b><span>сразу за сетку</span></button>
           <button data-action="defense" data-result="error" data-key="J"><kbd>J</kbd><b>Не поднял</b><span>атака соперника дала очко</span></button>
         </article>
+
+        <article class="tag-group set" hidden>
+          <header><span>Передача под удар</span></header>
+          <button data-action="set" data-result="perfect"><b>Идеальная #</b><span>без блока или против одного</span></button>
+          <button data-action="set" data-result="positive"><b>Позитивная +</b><span>удобная против двух или трёх</span></button>
+          <button data-action="set" data-result="negative"><b>Неудобная −</b><span>нападающий вынужден тянуться</span></button>
+          <button data-action="set" data-result="overpass"><b>Переходящая /</b><span>пас ушёл за сетку</span></button>
+          <button data-action="set" data-result="error"><b>Ошибка =</b><span>потеряли очко на передаче</span></button>
+        </article>
+
+        <article class="tag-group freeball" hidden>
+          <header><span>Приём свободного мяча</span></header>
+          <button data-action="freeball" data-result="perfect"><b>Идеальный #</b><span>вся атака, включая центр</span></button>
+          <button data-action="freeball" data-result="positive"><b>Позитивный +</b><span>несколько вариантов в пределах 3 м</span></button>
+          <button data-action="freeball" data-result="limited"><b>Ограниченный !</b><span>несколько вариантов из-за 3 м</span></button>
+          <button data-action="freeball" data-result="negative"><b>Негативный −</b><span>один вынужденный вариант</span></button>
+          <button data-action="freeball" data-result="overpass"><b>Переходящий /</b><span>сразу за сетку или только перекидка</span></button>
+          <button data-action="freeball" data-result="error"><b>Ошибка =</b><span>потеряли очко</span></button>
+        </article>
+
+        <article class="tag-group free_return" hidden>
+          <header><span>Перекидка сопернику</span></header>
+          <button data-action="free_return" data-result="in_play"><b>В игре</b><span>вернул мяч через сетку</span></button>
+          <button data-action="free_return" data-result="error"><b>Ошибка</b><span>аут, сетка или нарушение</span></button>
+          <p>Перекидка сразу принесла очко? Отметь одну атаку «Очко».</p>
+        </article>
+
+        <article class="tag-group cover" hidden>
+          <header><span>Страховка от блока соперника</span></header>
+          <button data-action="cover" data-result="perfect"><b>Под атаку</b><span>есть повторная атака</span></button>
+          <button data-action="cover" data-result="in_play"><b>Поднял</b><span>сохранил мяч в игре</span></button>
+          <button data-action="cover" data-result="error"><b>Не поднял</b><span>мяч упал после отскока</span></button>
+        </article>
+
+        <article class="tag-group save" hidden>
+          <header><span>Спасение мяча для партнёра</span></header>
+          <button data-action="save" data-result="in_play"><b>Сохранил</b><span>партнёр может продолжить</span></button>
+          <button data-action="save" data-result="error"><b>Не спас</b><span>потеряли очко</span></button>
+          <p>После сложного первого касания. Целенаправленную передачу под удар отметь как «Пас».</p>
+        </article>
+      </section>
+
+      <section class="card summary">
+        <div class="section-title"><div><small>Игрок</small><h1>№ <span id="playerLabel">51</span></h1></div><div class="total-points"><b id="totalPoints">0</b><span>очков</span></div></div>
+        <div class="metric-grid">
+          <div><span>Позитивный приём # +</span><b id="positiveReception">—</b><small id="positiveReceptionDetail">0 из 0</small></div>
+          <div><span>Два варианта и больше # + !</span><b id="receptionOptions">—</b><small id="receptionOptionsDetail">0 из 0</small></div>
+          <div><span>Реализация атаки</span><b id="attackRate">—</b><small id="attackRateDetail">0 из 0</small></div>
+          <div><span>Эффективность атаки</span><b id="attackEfficiency">—</b><small id="attackEfficiencyDetail">0 / 0</small></div>
+        </div>
+        <details>
+          <summary>Передачи, подача и другие действия</summary>
+          <div class="metric-grid">
+            <div><span>Идеальный приём #</span><b id="perfectReception">—</b><small id="perfectReceptionDetail">0 из 0</small></div>
+            <div><span>Удобные передачи # +</span><b id="setRate">—</b><small id="setRateDetail">0 из 0</small></div>
+            <div><span>Эйсы и выбитые приёмы</span><b id="servePressure">—</b><small id="servePressureDetail">0 из 0</small></div>
+            <div><span>Ошибки подачи</span><b id="serveErrors">0</b><small id="serveErrorsDetail">0 подач</small></div>
+            <div><span>В защите оставил у нас</span><b id="defenseRate">—</b><small id="defenseRateDetail">0 из 0</small></div>
+            <div><span>Защита до связки</span><b id="perfectDefense">—</b><small id="perfectDefenseDetail">0 из 0</small></div>
+            <div><span>Приём фрибола</span><b id="freeballCount">0</b></div>
+            <div><span>Перекидки сопернику</span><b id="free_returnCount">0</b></div>
+            <div><span>Страховки</span><b id="coverCount">0</b></div>
+            <div><span>Попытки спасти мяч</span><b id="saveCount">0</b></div>
+          </div>
+        </details>
       </section>
 
       <section class="card event-log-card">
@@ -175,6 +239,7 @@
 
   <div class="toast" id="toast" role="status"></div>
   <script src="/config.local.js"></script>
+  <script src="scouting.js"></script>
   <script src="app.js"></script>
   <script src="rally-assist.js"></script>
 </body>

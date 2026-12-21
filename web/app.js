@@ -11,13 +11,7 @@ const SHEETS_KEY = 'volleytag-sheets-settings-v1';
 const MATCH_DETAILS_KEY = matchSlug ? `${SHEETS_KEY}:${matchSlug}` : SHEETS_KEY;
 const MATCH_ID_KEY = matchSlug ? `volleytag-current-match-id-v1:${matchSlug}` : 'volleytag-current-match-id-v1';
 
-const labels = {
-  reception: { label: 'Приём', perfect: 'идеальный', positive: 'позитивный', negative: 'негативный', error: 'ошибка' },
-  attack: { label: 'Атака', kill: 'очко', in_play: 'в игре', blocked: 'блок', error: 'ошибка' },
-  serve: { label: 'Подача', ace: 'эйс', out_of_system: 'выбитый приём', in_play: 'в игре', error: 'ошибка' },
-  block: { label: 'Блок', point: 'очко', touch: 'касание', blockout: 'блокаут' },
-  defense: { label: 'Защита', perfect: 'довёл до связки', in_play: 'просто поднял', error: 'не поднял' }
-};
+const labels = Scouting.labels;
 
 let events = loadJson(STORAGE_KEY, []);
 let objectUrl = null;
@@ -45,7 +39,6 @@ function formatTime(seconds, decimal = false) {
 }
 
 function percent(value, total) { return total ? `${Math.round(value / total * 100)}%` : '—'; }
-function count(action, result) { return events.filter(e => e.action === action && (!result || e.result === result)).length; }
 
 function save() {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(events));
@@ -256,38 +249,29 @@ function undo() {
 
 function render() {
   els.playerLabel.textContent = els.playerNumber.value || '51';
-  const receptionTotal = count('reception');
-  const perfect = count('reception', 'perfect');
-  const positive = count('reception', 'positive');
-  const attackTotal = count('attack');
-  const kills = count('attack', 'kill');
-  const attackErrors = count('attack', 'error') + count('attack', 'blocked');
-  const serveTotal = count('serve');
-  const aces = count('serve', 'ace');
-  const outOfSystem = count('serve', 'out_of_system');
-  const serveErrors = count('serve', 'error');
-  const blockPoints = count('block', 'point');
-  const defenseTotal = count('defense');
-  const perfectDefense = count('defense', 'perfect');
-  const playableDefense = count('defense', 'in_play');
+  const stats = Scouting.stats(events);
+  const { reception, attack, set, serve, defense } = stats;
 
-  els.totalPoints.textContent = kills + aces + blockPoints;
-  els.positiveReception.textContent = percent(perfect + positive, receptionTotal);
-  els.positiveReceptionDetail.textContent = `${perfect + positive} из ${receptionTotal}`;
-  els.perfectReception.textContent = percent(perfect, receptionTotal);
-  els.perfectReceptionDetail.textContent = `${perfect} из ${receptionTotal}`;
-  els.attackRate.textContent = percent(kills, attackTotal);
-  els.attackRateDetail.textContent = `${kills} из ${attackTotal}`;
-  els.attackEfficiency.textContent = attackTotal ? `${Math.round((kills - attackErrors) / attackTotal * 100)}%` : '—';
-  els.attackEfficiencyDetail.textContent = `${kills} − ${attackErrors} / ${attackTotal}`;
-  els.servePressure.textContent = percent(aces + outOfSystem, serveTotal);
-  els.servePressureDetail.textContent = `${aces + outOfSystem} из ${serveTotal} · эйсы + выбитые`;
-  els.serveErrors.textContent = serveErrors;
-  els.serveErrorsDetail.textContent = `${serveTotal} подач`;
-  els.defenseRate.textContent = percent(perfectDefense + playableDefense, defenseTotal);
-  els.defenseRateDetail.textContent = `${perfectDefense + playableDefense} из ${defenseTotal}`;
-  els.perfectDefense.textContent = percent(perfectDefense, defenseTotal);
-  els.perfectDefenseDetail.textContent = `${perfectDefense} из ${defenseTotal}`;
+  function metric(id, value, total) {
+    els[id].textContent = percent(value, total);
+    els[id + 'Detail'].textContent = `${value} из ${total}`;
+  }
+  els.totalPoints.textContent = stats.points;
+  metric('positiveReception', reception.positive, reception.total);
+  metric('receptionOptions', reception.options, reception.total);
+  metric('perfectReception', reception.perfect, reception.total);
+  metric('attackRate', attack.kills, attack.total);
+  els.attackEfficiency.textContent = percent(attack.kills - attack.losses, attack.total);
+  els.attackEfficiencyDetail.textContent = `(${attack.kills} − ${attack.losses}) / ${attack.total}`;
+  metric('setRate', set.attackable, set.total);
+  metric('servePressure', serve.ace + serve.out_of_system, serve.total);
+  els.serveErrors.textContent = serve.error;
+  els.serveErrorsDetail.textContent = `Всего подач · ${serve.total}`;
+  metric('defenseRate', defense.perfect + defense.positive + defense.in_play, defense.total);
+  metric('perfectDefense', defense.perfect, defense.total);
+  for (const action of ['freeball', 'free_return', 'cover', 'save']) {
+    els[action + 'Count'].textContent = stats[action].total;
+  }
   els.eventCount.textContent = events.length;
   els.undoButton.disabled = !events.length;
 
@@ -401,7 +385,10 @@ const videoShell = document.querySelector('.video-shell');
 videoShell.addEventListener('drop', event => loadVideoFile(event.dataTransfer.files[0]));
 
 document.querySelectorAll('[data-tag-tab]').forEach(tab => tab.addEventListener('click', () => {
-  document.querySelectorAll('[data-tag-tab]').forEach(item => item.classList.toggle('active', item === tab));
+  document.querySelectorAll('[data-tag-tab]').forEach(item => {
+    item.classList.toggle('active', item === tab);
+    item.setAttribute('aria-pressed', String(item === tab));
+  });
   document.querySelectorAll('.tag-group').forEach(group => { group.hidden = !group.classList.contains(tab.dataset.tagTab); });
 }));
 

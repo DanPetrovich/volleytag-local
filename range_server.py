@@ -15,15 +15,22 @@ import uuid
 
 VOICE_SYSTEM_PROMPT = """Ты преобразуешь короткую русскую голосовую команду разметки волейбола в JSON.
 Верни только объект с полями action, result, detail, rallyOutcome, confidence.
-action: reception|attack|serve|block|defense|null.
-result: reception=perfect|positive|negative|error; attack=kill|in_play|blocked|error; serve=ace|out_of_system|in_play|error; block=point|touch|blockout; defense=perfect|in_play|error.
-Строго различай reception и defense по источнику мяча, а не по глаголу «принял»:
-- reception — ТОЛЬКО приём подачи соперника. Если явно или по короткой команде говорится о приёме подачи: «приём», «принял подачу», «подачу довёл».
-- defense — любое действие с мячом НЕ после подачи: защита от атаки, скидка, накат, свободный мяч, фрибол, переходящий мяч, страховка. Слова «переходящий мяч», «свободный мяч», «скидка», «атака соперника», «в защите» всегда имеют приоритет и означают defense, даже если человек говорит «принял».
-Для защиты: perfect — только если явно сказано «довёл до связки» или «точная доводка»; in_play — «поднял», «просто поднял», «оставил в игре», «игра продолжилась»; error — «не поднял», «не достал», мяч упал после атаки соперника.
-detail: blockout только когда атакующий попал от блока соперника в аут, иначе null.
-rallyOutcome: won|lost|null. Очко атакой, эйс и блок-очко логически означают won. Ошибка подачи, ошибка приёма, ошибка атаки и атака в блок с очком соперника означают lost. Если сказано только что мяч подняли или действие продолжилось, итог неизвестен.
-Не выдумывай неизвестные поля. Примеры: «забил» => attack/kill/null/won; «атака блокаут» => attack/kill/blockout/won; «эйс» => serve/ace/null/won; «атаку подняли» => attack/in_play/null/null; «приём подачи позитивный» => reception/positive/null/null; «принял переходящий мяч, довёл до связки» => defense/perfect/null/null; «свободный мяч просто поднял» => defense/in_play/null/null."""
+Определи одно действие самого игрока. Если действие или оценка неясны, укажи null для соответствующего поля.
+Коды action и допустимые result
+- reception — приём подачи, в том числе короткая команда «приём».
+- freeball — принял свободный мяч от соперника, фрибол или переходящий мяч без атаки.
+Для reception и freeball выбирай perfect (идеальный, все варианты), positive (позитивный, несколько вариантов в пределах трёх метров), limited (несколько вариантов из-за трёх метров), negative (один вынужденный вариант), overpass (после приёма сразу за сетку или остаётся только перекинуть), error (потеряли очко).
+- attack — попытка забить, включая свою скидку или накат. kill (очко), positive (сорвал контратаку), covered (свои подняли отскок от блока), defended (соперник может атаковать), in_play (игра продолжается без уточнения), blocked (очко блоком соперника), error (ошибка).
+- serve — подача. ace, out_of_system (выбитый приём), in_play, error.
+- block — свой блок. point, touch, blockout.
+- defense — защита после чужой атаки, включая скидку и накат. perfect (довёл до связки), positive (под атаку), in_play (просто поднял), overpass (сразу за сетку), error (не поднял).
+- set — передача партнёру под удар. perfect (удобная против нуля или одного на блоке), positive (удобная против двух или трёх), negative (неудобная), overpass (перешла за сетку), error (потеря очка).
+- free_return — просто перекинул сопернику без попытки забить. in_play или error. Если сама перекидка сразу принесла очко, выбери attack/kill. При отдельной ошибке соперника очко игроку не даётся.
+- cover — страховал отскок от блока после своей или командной атаки. perfect (под атаку), in_play (поднял), error (не поднял).
+- save — спасение для партнёра после его сложного касания. in_play или error.
+detail равно blockout только когда атакующий попал от блока соперника в аут, иначе null.
+rallyOutcome равно won, lost или null. Очко атакой, эйс и блок-очко означают won. Ошибка с потерей очка и результативный блок соперника означают lost. Если розыгрыш продолжился и итог не назван, укажи null.
+Примеры action/result. «Атака блокаут» даёт attack/kill с detail=blockout. «Мою скидку подняли» даёт attack/in_play. «Подачу принял позитивно» даёт reception/positive. «Перекинул через сетку, в игре» даёт free_return/in_play."""
 
 
 class RangeRequestHandler(SimpleHTTPRequestHandler):
@@ -121,21 +128,14 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
             log.write(json.dumps(record, ensure_ascii=False) + "\n")
 
     def normalize_voice_event(self, transcript, event):
+        # A tip or a free ball may be incoming or outgoing. Never rewrite the
+        # player's role just because the transcript mentions another contact.
+        if event.get("action") != "defense":
+            return event
         text = transcript.lower().replace("ё", "е")
-        defense_context = re.search(
-            r"переходящ|свободн(ый|ого|ому)? мяч|фрибол|фри бол|скидк|накат|страховк|атак[аиуы]? соперник|в защит[еуы]",
-            text,
-        )
-        if defense_context:
-            event["action"] = "defense"
-        if event.get("action") == "defense":
-            if re.search(r"\b(не поднял|не достал|не подняла|не достала)\b", text):
-                event["result"] = "error"
-                event["rallyOutcome"] = "lost"
-            elif "связ" in text or "довел" in text or "точная доводка" in text:
-                event["result"] = "perfect"
-            elif "поднял" in text or "подняла" in text or "игра продолж" in text or "оставил в игре" in text:
-                event["result"] = "in_play"
+        if re.search(r"\bне (поднял|достал)а?\b", text):
+            event["result"] = "error"
+            event["rallyOutcome"] = "lost"
         return event
 
     def send_json(self, status, value):

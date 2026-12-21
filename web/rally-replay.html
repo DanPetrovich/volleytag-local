@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>VolleyTag · Проверка розыгрышей</title>
   <link rel="stylesheet" href="rally-replay.css">
+  <script defer src="scouting.js"></script>
   <script defer src="replay-data.js"></script>
   <script defer src="rally-replay.js"></script>
 </head>
@@ -52,8 +53,12 @@
     </div>
     <aside>
       <div class="stats">
-        <div class="heading"><h2>Действия с оценкой</h2><strong id="total"></strong></div>
+        <div class="heading"><h2>Прогноз до сверки</h2><strong id="total"></strong></div>
         <div id="results"></div>
+        <details><summary>Показатели с твоими решениями</summary>
+          <div id="metrics"></div>
+          <p>Без решения берём уверенные оценки ИИ. При спорном авторстве результативное действие отложено до сверки.</p>
+        </details>
         <p>Нажми на число, чтобы проверить эти действия. Спорные в сумму не входят.</p>
       </div>
       <div class="heading" id="caption"><h2 id="collection"></h2><small id="count"></small></div>

@@ -43,7 +43,7 @@ a { color: var(--blue) }
 #replay { background: var(--lime); color: #141d0a; margin-right: auto }
 section { padding: 16px 18px 8px }
 section p { margin: 4px 0 12px }
-.summary { display: grid; grid-template-columns: 80px 26px 1fr; gap: 8px; padding: 9px 0; border-top: 1px solid var(--line) }
+.summary { display: grid; grid-template-columns: 105px 26px 1fr; gap: 8px; padding: 9px 0; border-top: 1px solid var(--line) }
 .summary strong { color: var(--blue) }
 aside { overflow: hidden }
 nav { gap: 5px; padding: 11px; border-bottom: 1px solid var(--line) }
@@ -105,6 +105,11 @@ article p { margin: 0 10px 6px }
     <section>
       <h2>Предварительные оценки ИИ</h2>
       <p>В одном розыгрыше может быть несколько действий. Спорные действия в сводку не входят.</p>
+      <details><summary>Как посчитаны атаки и приём</summary>
+        <p>Скидка с целью забить входит в атаки. Простая перекидка учитывается отдельно. Если свои подняли отскок от блока, попытку атаки учитываем без потери очка.</p>
+        <p># — доступны все комбинации, + — есть выбор в пределах 3 м, ! — есть выбор из-за 3 м. Один вынужденный вариант — негативный приём.</p>
+        <div id="metrics"></div>
+      </details>
       <div id="summary"></div>
       <div class="tools">
         <a id="short" href="review.mp4" hidden>Спорные моменты · MP4</a>
@@ -116,20 +121,14 @@ article p { margin: 0 10px 6px }
   </div>
   <aside><nav aria-label="Фильтр розыгрышей"></nav><div id="list"></div></aside>
 </main>
+<script src="scouting.js"></script>
 <script id="draft" type="application/json">__VOLLEYTAG_DRAFT__</script>
 <script>
 "use strict";
 const $ = selector => document.querySelector(selector);
 const {video: source, items, set: setNumber} = JSON.parse($("#draft").textContent);
 const video = $("video"), list = $("#list");
-const actions = {reception: "Приём", attack: "Атака", serve: "Подача", block: "Блок", defense: "Защита", other: "Другое"};
-const results = {
-  reception: {perfect: "идеальный", positive: "позитивный", negative: "негативный", error: "ошибка"},
-  attack: {kill: "очко", in_play: "в игре", blocked: "в блок", error: "ошибка"},
-  serve: {ace: "эйс", out_of_system: "выбитый приём", in_play: "в игре", error: "ошибка"},
-  block: {point: "очко", touch: "касание", blockout: "блокаут"},
-  defense: {perfect: "довёл до связки", in_play: "поднял", error: "не поднял"}
-};
+const {names: actions, results} = Scouting;
 function element(tag, text, style = "") {
   const el = document.createElement(tag);
   el.className = style;
@@ -151,8 +150,12 @@ $("#selected").textContent = groups["Подборка"].length;
 $("#review").textContent = groups["Проверить"].length;
 $("#short").hidden = !items.some(row => Number.isFinite(row.review_offset_s));
 $("#graded").textContent = graded.length;
+for (const [name, value] of Scouting.metrics(graded)) {
+  $("#metrics").append(element("div", name + " · " + value));
+}
 for (const [action, labels] of Object.entries(results)) {
   const events = graded.filter(e => e.action === action);
+  if (!events.length) continue;
   const parts = Object.entries(labels).flatMap(([key, label]) => {
     const n = events.filter(e => e.result === key).length;
     return n ? [label + " " + n] : [];

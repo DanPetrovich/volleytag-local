@@ -2,7 +2,8 @@
 
 const assert = require("node:assert/strict");
 const {test} = require("node:test");
-const {merge, filters, readAnswers, local} = require("../../web/replay-data.js");
+const {merge, filters, readAnswers, revised, local} = require("../../web/replay-data.js");
+const scouting = require("../../web/scouting.js");
 
 const queue = "vision/runs/demo/replay.json";
 const saved = answers => ({kind: "volleytag.rally-replay-results", schema_version: 1, queue, answers});
@@ -38,6 +39,53 @@ function rejects(change, message) {
   change(proof, draft);
   assert.throws(() => merge(proof, draft), message);
 }
+
+test("the Python draft and replay use the same action and result codes", () => {
+  const python = require("node:child_process").execFileSync("python3",
+    ["-c", "import action_draft, json; print(json.dumps(action_draft.RESULTS))"],
+    {cwd: require("node:path").resolve(__dirname, ".."), encoding: "utf8"});
+  const codes = Object.fromEntries(Object.entries(scouting.results).map(([k,v]) => [k,Object.keys(v)]));
+  assert.deepEqual(JSON.parse(python), {...codes, other: []});
+});
+
+test("free returns and coverage are distinct contacts outside the attack denominator", () => {
+  const {proof, draft} = fixture();
+  const [a,b,c] = draft.items[0].events;
+  Object.assign(a,{action:"free_return"});
+  Object.assign(b,{result:"covered"});
+  const rows = merge(proof, draft);
+  assert.equal(filters(rows).free_return.length, 1);
+  const answers = readAnswers(saved({"b@13":"cover/in_play","b@14":"set/positive"}),queue,rows);
+  const result = revised(rows,answers);
+  const stats = scouting.stats(result.events);
+  assert.deepEqual(result.conflicts, []);
+  assert.deepEqual([stats.points,stats.attack.total,stats.attack.covered,stats.attack.losses], [1,2,1,0]);
+  assert.deepEqual([stats.free_return.total,stats.cover.total,stats.set.attackable,stats.defense.total], [1,1,1,0]);
+  assert.equal(c.result,"kill");
+});
+
+test("an opponent error awards no player point and an earlier return remains", () => {
+  const {proof,draft} = fixture(), rows = merge(proof,draft);
+  const answers = {"a@1.25":"free_return/in_play","a@4":"skip","a@point":"error"};
+  const unresolved = revised(rows, answers);
+  assert.deepEqual(unresolved.conflicts,[1]);
+  assert.equal(scouting.stats(unresolved.events).points,0);
+  const result = revised(rows,{...answers,"a@8":"skip"});
+  assert.deepEqual(result.conflicts,[]);
+  assert.equal(scouting.stats(result.events).free_return.total,1);
+  assert.equal(scouting.stats(result.events).points,0);
+  assert.equal(rows[0].point.scorer,"player");
+  assert.equal(rows[0].events[2].result,"kill");
+});
+
+test("serve reception, playable choices and free balls have different denominators", () => {
+  const receptions = Object.keys(scouting.results.reception).map(result => ({action:"reception",result}));
+  const stats = scouting.stats([...receptions, {action:"freeball",result:"perfect"},
+    {action:"reception",result:"positive",status:"check"}, {action:"save",result:"in_play"}]);
+  const r = stats.reception;
+  assert.deepEqual([r.total,r.perfect,r.positive,r.options,stats.freeball.total,stats.defense.total], [6,1,2,3,1,0]);
+  assert.throws(() => scouting.stats([{action:"free_return",result:"kill"}]));
+});
 
 test("local accepts relative run paths without traversal or URL syntax", () => {
   assert.ok(local("vision/runs/Тест 1/игра.mp4"));

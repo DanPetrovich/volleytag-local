@@ -33,7 +33,7 @@ function upsertMatch_(match, events) {
     Number(match.sets) || 1, kills + aces + blockPoints, n('attack'), kills, n('attack', 'blocked'), n('attack', 'error'),
     n('reception'), n('reception', 'perfect'), n('reception', 'positive'), n('reception', 'error'), n('serve'), aces,
     n('serve', 'out_of_system'), n('serve', 'error'), n('block'), blockPoints, n('block', 'blockout'), n('defense'),
-    n('defense', 'perfect'), n('defense', 'in_play'), 'Отправлено из VolleyTag'];
+    n('defense', 'perfect'), n('defense', 'in_play') + n('defense', 'positive'), 'Отправлено из VolleyTag'];
   const last = matches.getLastRow();
   const ids = last > 1 ? matches.getRange(2, 1, last - 1, 1).getValues().flat().map(String) : [];
   const existing = ids.indexOf(matchId);

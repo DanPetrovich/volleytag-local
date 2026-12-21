@@ -11,7 +11,8 @@ const video = $("#video"), timeline = $("#timeline");
 const state = { queue: [], index: 0, answers: {}, pending: null, phase: "loading", speed: .5,
   loop: null, zoomed: false };
 const actions = { serve: "Подача", attack: "Атака", defense: "Защита", reception: "Приём",
-  block: "Блок", set: "Передача", other: "Другое действие" };
+  block: "Блок", set: "Передача", freeball: "Свободный мяч", free_return: "Перекидка",
+  cover: "Страховка", save: "Спасение", other: "Другое действие" };
 const decisions = {
   KeyT: ["#untimed", "contact_no_frame"],
   KeyC: ["#contact", "contact"], KeyG: ["#nongame", "nongame_contact"],

@@ -36,6 +36,7 @@ class DraftTest(unittest.TestCase):
 
     def test_blind_split_and_complete_export(self):
         ad.prepare(self.queue, self.work, 2)
+        self.assertIn("free_return", (self.work / "scouting.md").read_text())
         task = pr.read(self.work / "part-001/clips.json")
         self.assertEqual(len(task["cards"]), 2)
         self.assertEqual(set(task["cards"][0]), {"id", "index", "start_s", "end_s"})
@@ -56,6 +57,8 @@ class DraftTest(unittest.TestCase):
         page = (self.output / "index.html").read_text()
         self.assertNotIn("</script><img", page)
         self.assertNotIn("__VOLLEYTAG_DRAFT__", page)
+        self.assertNotIn('src="scouting.js"', page)
+        self.assertIn('const Scouting =', page)
         self.assertIn("../source%201.mp4", page)
         self.assertFalse(pr.read(self.output / "draft.json")["confirmed"])
         with (self.output / "draft.csv").open(encoding="utf-8-sig") as file:
@@ -90,7 +93,8 @@ class DraftTest(unittest.TestCase):
         for touch, save, result, check in (
                 (False, None, "perfect", True), (True, False, "perfect", True),
                 (True, False, "in_play", True), (True, True, "error", True),
-                (True, False, "error", False)):
+                (True, False, "error", False), (True, True, "positive", False),
+                (True, False, "positive", True), (True, True, "overpass", True)):
             with self.subTest(touch=touch, save=save, result=result):
                 row["player_decision"] = dict(item_id=row["id"], include_in_reel=True,
                                               count_as_touch=touch, successful_save=save)

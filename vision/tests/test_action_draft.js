@@ -40,6 +40,7 @@ function openReport(storage = new Map(), configure = () => {}) {
     Option: function Option(text, value) { this.text = text; this.value = value; }, location: {pathname: "/example/index.html"},
     localStorage: {getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value)}
   });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "../../web/scouting.js"), "utf8"), sandbox);
   vm.runInContext(script, sandbox);
   return { $, video, storage, decisions: () => JSON.parse(vm.runInContext("JSON.stringify(decisionRows())", sandbox)) };
 }
@@ -59,6 +60,19 @@ test("filters and playback stay separate from the user's grades", () => {
   assert.equal(video.currentTime, 20);
   assert.deepEqual(decisions(), []);
   assert.equal($("#export").disabled, true);
+});
+
+test("the draft renders an emergency return and exports a new role without changing the prediction", () => {
+  const { $, decisions } = openReport(new Map(), items => {
+    Object.assign(items[0].events[0], {action:"free_return",result:"in_play",status:"likely"});
+  });
+  const input = $("#list").children[0].children.at(-1);
+  assert.ok(input.children.some(el => el.value === "set/negative"));
+  input.value = "set/negative";
+  input.onchange();
+  assert.deepEqual(decisions(), [[1, 51, 1, 4, "set", "negative", "manual_review"]]);
+  assert.ok($("#summary").children.some(line => line.children[0].textContent === "Перекидка"));
+  assert.ok($("#metrics").children.some(line => line.textContent.includes("1/1 (100%)")));
 });
 
 test("only explicit human decisions are exportable and they can be undone", () => {
