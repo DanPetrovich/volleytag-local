@@ -10,6 +10,16 @@ import time
 from paired_review import GUIDE, RESULTS, encode, number, validate
 
 
+# A retry gets the schema constraint, never a previous answer or a proposed winner.
+RETRY_RULES = (
+    "\nПравило формата JSON. Только для одного личного очка за розыгрыш допустима пара "
+    "attack/kill, serve/ace или block/point и только вместе со scorer=player или unknown "
+    "и выигрышем X5. При сомнении в личном очке укажи для события result=null, "
+    "grade_status=check, review=true на уровне розыгрыша. Не удаляй сомнительные касания. "
+    "При сомнении в авторе очка укажи scorer=unknown.\n"
+)
+
+
 def sheets(video, folder, start, end):
     """Render a page per 12 s. Absolute timestamps are printed on every frame."""
     files = sorted(folder.glob("frame-*.jpg"))
@@ -116,7 +126,7 @@ def read_part(video, folder, start, end, duration, hints, tail=22):
             return json.loads(out.read_text())
         for attempt in range(2):
             try:
-                rows = read_images(files, prompt)
+                rows = read_images(files, prompt + RETRY_RULES if attempt else prompt)
                 check_part(rows, start, end, duration)
                 break
             except (ValueError, TypeError):

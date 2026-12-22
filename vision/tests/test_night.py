@@ -89,6 +89,14 @@ class NightQueue(unittest.TestCase):
                 server.validate_answers(data,{**votes,**bad})
         self.assertEqual(worker.assemble(self.job,self.parts,90),dest)
 
+    def test_replay_uses_only_the_current_match_appearance(self):
+        hints = "№51, белая обувь"
+        for fps in (3, 4):
+            prompt = night_focus.instruction([], hints, fps)
+            self.assertIn(hints, prompt)
+            self.assertNotIn("розов", prompt)
+            self.assertIn(worker.DEFAULT, night_focus.instruction([], worker.DEFAULT, fps))
+
     def test_replay_is_a_separate_ungraded_suggestion(self):
         for side in "ab":
             (self.parts[0]/(side+".json")).write_text(json.dumps([dict(rally(0),review=True,events=[])]))
@@ -149,6 +157,29 @@ class NightQueue(unittest.TestCase):
         for rows in ([rally(0),rally(2)], [dict(rally(0),end=None),rally(1)], [None]):
             with self.assertRaises(ValueError):
                 reader.check_part(rows,0,30,90)
+
+    def test_point_conflict_retries_blind_and_preserves_uncertain_touch(self):
+        p = self.job/"part-002"
+        p.mkdir()
+        (p/"b.json").write_text(json.dumps([rally(0)]))
+        event = dict(rally(0)["events"][0], action="block", result="point", status="check")
+        bad = dict(rally(0), events=[event], note="rejected-guess")
+        uncertain = dict(rally(0), scorer="unknown", review=True,
+                         events=[dict(event, result=None, grade_status="check")])
+        with patch.object(reader,"sheets",return_value=[]), \
+             patch.object(reader,"read_images",side_effect=[[bad],[uncertain]]) as fetch:
+            rows = reader.read_part(self.video,p,0,20,90,"")
+        self.assertEqual(rows, [[uncertain], [rally(0)]])
+        first, retry = [call.args[1] for call in fetch.call_args_list]
+        self.assertEqual(retry, first + reader.RETRY_RULES)
+        self.assertIn("block/point", retry)
+        self.assertNotIn("rejected-guess", retry)
+        self.assertEqual(worker.read(p/"a.json"), [uncertain])
+        with patch.object(reader,"sheets",return_value=[]), \
+             patch.object(reader,"read_images",return_value=[bad]):
+            with self.assertRaisesRegex(ValueError, "personal point conflict"):
+                reader.read_part(self.video,self.job/"part-003",0,20,90,"")
+        self.assertFalse((self.job/"part-003"/"a.json").exists())
 
     def test_long_rally_expands_context_without_changing_original(self):
         p = self.parts[1]
