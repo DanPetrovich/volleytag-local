@@ -4,8 +4,10 @@ import argparse
 import csv
 import json
 import math
+from bisect import bisect_left, bisect_right
 from pathlib import Path
 
+from player51_team import calibration_line, filter_team, validate_line
 from route_player51_temporal import iou
 
 
@@ -140,7 +142,17 @@ def phases(times, results):
         last = t, target, i
 
 
-def scan(video, cache, side, output, *, shoe_model=None):
+def track_segments(times, groups, switches):
+    """No votes, motion or reacquisition across side changes, even in a tight edit."""
+    starts = [0] + [bisect_left(times, t) for t in switches]
+    for start, end in zip(starts, starts[1:] + [len(times)]):
+        segment = times[start:end]
+        results = track(segment, groups[start:end])
+        yield from zip(results, phases(segment, results), strict=True)
+
+
+def scan(video, cache, side, output, *, shoe_model=None, net_floor=None,
+         court_calibration=None, dark_green_kit=False, switches=()):
     """Read an unmodified fused cache. Never assign to, or overwrite, source track IDs."""
     import cv2
 
@@ -148,17 +160,24 @@ def scan(video, cache, side, output, *, shoe_model=None):
         raise FileExistsError(output)
     if side not in ("near", "far"):
         raise ValueError("specify the side occupied by player 51")
+    if net_floor is not None and court_calibration is not None:
+        raise ValueError("specify only one net floor line")
+    if (any(not math.isfinite(t) or t <= 0 for t in switches)
+            or any(t >= u for t, u in zip(switches, switches[1:]))):
+        raise ValueError("expected increasing positive switch times in video seconds")
     if cache["schema"] != "volleytag.dense-fused-candidates.v1":
         raise ValueError("expected dense player cache")
     if not video.is_file() or video.resolve() != Path(cache["video"]).resolve():
         raise ValueError("expected the original local video")
     times = cache["times"]
-    if not times or times[0] < 0:
-        raise ValueError("expected nonnegative video times")
+    if not times or times[0] < 0 or any(t >= u for t, u in zip(times, times[1:])):
+        raise ValueError("expected increasing nonnegative video times")
     if shoe_model is not None:
         from player51_shoe_net import load_model, rescore
         model = load_model(shoe_model)
     groups, direct = [], []
+    opposite = "far" if side == "near" else "near"
+    line = None
     cap = cv2.VideoCapture(str(video))
     try:
         for t, candidates in zip(times, cache["candidate_sets"], strict=True):
@@ -167,17 +186,25 @@ def scan(video, cache, side, output, *, shoe_model=None):
             ok, frame = cap.read()
             if not ok:
                 raise ValueError(f"could not decode frame at {t}")
+            if line is None and (net_floor is not None or court_calibration is not None):
+                height, width = frame.shape[:2]
+                line = (validate_line(net_floor, width, height) if net_floor is not None
+                        else calibration_line(court_calibration, width, height))
+            current_side = opposite if bisect_right(switches, t) % 2 else side
             direct.append(max((c for c in candidates if c["direct_confidence"] >= .05),
                               key=lambda c: c["direct_confidence"], default=None))
-            observations = (observe(frame, c, side) for c in candidates
+            observations = (observe(frame, c, current_side) for c in candidates
                             if c["source"] in ("generic", "both"))
             group = [c for c in observations if c]
+            if line is not None or dark_green_kit:
+                group = filter_team(frame, group, current_side, line=line,
+                                    dark_green_kit=dark_green_kit)
             if shoe_model is not None:
                 group = rescore(model, frame, group)
             groups.append(group)
     finally:
         cap.release()
-    results = track(times, groups)
+    segments = list(track_segments(times, groups, switches))
     output.parent.mkdir(parents=True, exist_ok=True)
     with output.open("x", encoding="utf-8", newline="") as handle:
         writer = csv.writer(handle)
@@ -185,7 +212,7 @@ def scan(video, cache, side, output, *, shoe_model=None):
                          "phase", "votes", "score", "margin", "shoe",
                          "track_x1", "track_y1", "track_x2", "track_y2",
                          "direct_x1", "direct_y1", "direct_x2", "direct_y2", "review_alternative"])
-        for t, base, result, phase in zip(times, direct, results, phases(times, results), strict=True):
+        for t, base, (result, phase) in zip(times, direct, segments, strict=True):
             best = fuse(base, result)
             target = result["track"]
             blank = [""]*4
@@ -207,6 +234,15 @@ if __name__ == "__main__":
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--shoe-model", type=Path,
                         help="Use locally trained footwear CNN scores instead of the color rule")
+    floor = parser.add_mutually_exclusive_group()
+    floor.add_argument("--net-floor", type=float, nargs=4, metavar=("X1", "Y1", "X2", "Y2"),
+                       help="Two floor points under the net in original video pixels")
+    floor.add_argument("--court-calibration", type=Path, help="VolleyTag court calibration JSON")
+    parser.add_argument("--dark-green-kit", action="store_true",
+                        help="Reject conflicting shirt colors for the black and dark green kit")
+    parser.add_argument("--switch-side-at", type=float, action="append", default=[],
+                        help="Flip the initial side and reset tracking at this video second. Repeatable.")
     args = parser.parse_args()
     scan(args.video, json.loads(args.cache.read_text(encoding="utf-8")), args.side, args.output,
-         shoe_model=args.shoe_model)
+         shoe_model=args.shoe_model, net_floor=args.net_floor, court_calibration=args.court_calibration,
+         dark_green_kit=args.dark_green_kit, switches=args.switch_side_at)
