@@ -39,4 +39,4 @@ jobs:
       - name: Check rally replay and scoring
         run: |
           node --check web/rally-replay.js
-          node --test vision/tests/test_replay_data.js vision/tests/test_paired_review.js
+          node --test vision/tests/test_replay_data.js vision/tests/test_paired_review.js vision/tests/test_selection.js

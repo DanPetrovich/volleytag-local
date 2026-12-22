@@ -17,21 +17,42 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT/"vision"))
 from night_worker import DEFAULT, QUEUE, enqueue, read, atomic
 from paired_review import RESULTS
+from participation import review_data
 
 SERVICE_PORT = 18765
 JOB = r"vision/runs/night-queue/\d{8}-\d{6}-[a-f0-9]{8}"
-PRIVATE = re.compile(rf"{JOB}/(?:source\.mp4|(?:morning|recovered)/(?:index\.html|answers\.json|highlights\.mp4|extended\.mp4))")
+PRIVATE = re.compile(rf"{JOB}/(?:source\.mp4|(?:morning|recovered)/(?:index\.html|answers\.json|selection\.html|selection\.json|highlights\.mp4|extended\.mp4))")
 WRITES = threading.Lock()
 LABELS = dict(wait="В очереди", source="Получаю запись", pilot="Проверяю фрагмент",
               review="Разбираю игру", gaps="Ищу пропущенные розыгрыши",
-              focus="Проверяю крупные кадры", export="Собираю нарезку", ready="Готово",
+              focus="Проверяю крупные кадры", selection="Проверяю участие",
+              export="Собираю нарезку", ready="Готово",
               inspect="Проба не пройдена. Нужна проверка записи и номера игрока.",
               error="Обработка остановлена")
 
 
-def review_data(path):
-    html = path.read_text(encoding="utf-8")
-    return json.loads(html.split('id="data" type="application/json">', 1)[1].split("</script>", 1)[0])
+def change_selection(relative, body):
+    """Compare and swap one answer. A stale browser cannot replace another tab's work."""
+    path = ROOT/relative
+    if not PRIVATE.fullmatch(relative) or path.name != "selection.json" or path != path.resolve():
+        raise ValueError("invalid selection path")
+    data = review_data(path.with_name("selection.html"))
+    key, value = body["id"], body["choice"]
+    if (data["target"] != relative or body["lock"] != data["lock"]
+            or key not in {r["id"] for r in data["rows"]}
+            or value not in ("yes", "no", "unsure", None)
+            or set(body) != {"lock", "id", "choice", "previous"}):
+        raise ValueError("invalid selection")
+    state = read(path) if path.exists() else dict(lock=data["lock"], answers={})
+    answers = state["answers"]
+    if state["lock"] != data["lock"] or answers.get(key) != body["previous"]:
+        raise ValueError("stale selection")
+    if value is None:
+        answers.pop(key, None)
+    else:
+        answers[key] = value
+    atomic(path, state)
+    return read(path)
 
 
 def validate_answers(data, body):
@@ -68,7 +89,14 @@ def dashboard():
                     f' · {s["contacts"]["rallies"]} для проверки касаний')
             folder = job/("recovered" if extra.is_file() else "morning")
             base = "/"+folder.as_posix()+"/"
-            links = f'<a href="{base}index.html#priority">Открыть разбор</a>'
+            if (folder/"selection.html").is_file():
+                report = review_data(folder/"selection.html")["report"]
+                count = int(report["review"]["rallies"])
+                links = f'<a href="{base}selection.html">Проверить участие · {count}</a>'
+                text += f' · для проверки участия {count}'
+            elif s.get("selection_error"):
+                text += " · доступна полная проверка, отбор не завершён"
+            links += f'<a href="{base}index.html#priority">Открыть разбор</a>'
             if s.get("focus_error"):
                 text += " · дополнительный просмотр не завершён"
             if "replay" in s:
@@ -146,6 +174,12 @@ class Handler(RangeRequestHandler):
                 self.send_response(303)
                 self.send_header("Location","/")
                 self.end_headers()
+                return
+            if self.path == "/api/selection":
+                body = json.loads(raw)
+                with WRITES:
+                    state = change_selection(body.pop("target"), body)
+                self.send_json(200, state)
                 return
             if self.path != "/api/save-dataset-audit":
                 raise ValueError("unknown route")

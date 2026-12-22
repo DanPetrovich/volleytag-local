@@ -1,6 +1,7 @@
-"""Optional higher-resolution review of doubtful rallies that have no candidates."""
+"""Optional higher-resolution checks of empty rallies and disputed contacts."""
 
 from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import math
 from pathlib import Path
 import subprocess
@@ -11,12 +12,16 @@ from paired_review import RESULTS, encode, number, read, save_once, snapshot
 
 
 def groups(rows):
+    flagged = [r for r in rows if not r["slots"] and
+               set(r["flags"]).intersection({"check", "contact", "boundary", "gap"})]
+    return batches_for(flagged, 3)
+
+
+def batches_for(rows, fps):
     batches = []
     size = 0
     for r in rows:
-        if r["slots"] or not set(r["flags"]).intersection({"check", "contact", "boundary", "gap"}):
-            continue
-        pages = math.ceil((r["end"]-r["start"]+2.5)/4)
+        pages = math.ceil((r["end"]-r["start"]+2.5)*fps/12)
         if not batches or size+pages > 11:
             batches.append([])
             size = 0
@@ -25,10 +30,10 @@ def groups(rows):
     return batches
 
 
-def frames(video, folder, r):
+def frames(video, folder, r, fps=3):
     lo = max(0, r["start"]-1.6)
     key = r["id"]
-    filters = (f"fps=3,scale=800:450,drawtext=text='{key} %{{pts\\:flt\\:{round(lo,3)}}}':"
+    filters = (f"fps={fps},scale=800:450,drawtext=text='{key} %{{pts\\:flt\\:{round(lo,3)}}}':"
                "fontsize=23:x=3:y=3:fontcolor=white:box=1:boxcolor=black,tile=2x6")
     subprocess.run(["ffmpeg", "-nostdin", "-threads", "2", "-ss", str(lo),
                     "-t", str(r["end"]+.9-lo), "-i", str(video), "-an", "-v", "error",
@@ -40,9 +45,9 @@ def frames(video, folder, r):
     return sheets
 
 
-def instruction(group, hints):
+def instruction(group, hints, fps=3):
     return f"""Проверь участие игрока по видео волейбола, независимо, без файлов.
-{hints} Кадры слева направо по 2 в ряду с интервалом 1/3 с, сверху слева индекс эпизода и время в секундах.
+{hints} Кадры слева направо по 2 в ряду с интервалом 1/{fps} с, сверху слева индекс эпизода и время в секундах.
 Список (индекс, партия) {[(r['id'],r['set'])for r in group]}.
 Игрока идентифицируй по номеру или сочетанию формы, розовых кроссовок и непрерывности перемещений.
 Отследи его от подготовки подачи до падения мяча.
@@ -77,6 +82,20 @@ def validate_batch(group, rows):
 
 def review(dest, hints, cache, *, cached_only=False):
     data, lock = snapshot(dest)
+    return run_batches(data["video"], lock, groups(data["rows"]), hints, cache, 3, cached_only)
+
+
+def verify(video, lock, rows, hints, cache, *, limit=None, cached_only=False):
+    """A fresh view only for uncertain positive proposals. Do not send prior labels."""
+    from participation import route
+    pending = [r for r in rows if route(r)[1] == "uncertain"]
+    batches = batches_for(pending, 4)
+    signature = hashlib.sha256(encode([lock, hints, instruction([], hints, 4),
+        [[(r["id"], r["set"], r["start"], r["end"]) for r in g] for g in batches]]).encode()).hexdigest()
+    return run_batches(video, signature, batches[:limit], hints, cache, 4, cached_only)
+
+
+def run_batches(video, lock, batches, hints, cache, fps, cached_only):
     cache.mkdir(parents=True, exist_ok=True)
 
     def run(group):
@@ -91,11 +110,11 @@ def review(dest, hints, cache, *, cached_only=False):
             raise ValueError("missing replay cache")
         else:
             with tempfile.TemporaryDirectory(dir=cache) as tmp:
-                pages = [p for r in group for p in frames(data["video"], Path(tmp), r)]
-                rows = read_images(pages, instruction(group, hints))
+                pages = [p for r in group for p in frames(video, Path(tmp), r, fps)]
+                rows = read_images(pages, instruction(group, hints, fps))
             validate_batch(group, rows)
             save_once(path, encode(dict(lock=lock, rows=rows)))
         return rows
 
     with ThreadPoolExecutor(2) as pool:
-        return {r["id"]: r for batch in pool.map(run, groups(data["rows"])) for r in batch}
+        return {r["id"]: r for batch in pool.map(run, batches) for r in batch}

@@ -15,6 +15,7 @@ import tempfile
 
 from export_paired_reel import export, extended_lock
 import night_focus
+import participation
 import score_gaps
 from night_reader import analyze, intervals, recover, read_part
 from paired_review import (align, apply_recovery, digest, encode, freeze, local, read,
@@ -191,6 +192,25 @@ def publish(dest, title, replay=None, recovery=None):
     return summary
 
 
+def shortlist(job, dest, config, *, verify=False, cached_only=False):
+    """Review membership separately. Failures must not prevent the original export."""
+    return participation.render(dest, config.get("hints") or DEFAULT,
+                                job/"participation-cache", verify, cached_only)
+
+
+def select_finished(name, verify=False, cached_only=False):
+    if not re.fullmatch(r"\d{8}-\d{6}-[a-f0-9]{8}", name):
+        raise ValueError("invalid job")
+    job = QUEUE/name
+    with (QUEUE/"worker.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if read(job/"state.json")["state"] != "ready":
+            raise ValueError("job not ready")
+        dest = job/("recovered" if (job/"recovered/summary.json").exists() else "morning")
+        return shortlist(job, dest, read(job/"job.json"),
+                         verify=verify or cached_only, cached_only=cached_only)
+
+
 def recover_finished(name):
     """Build a separate view of a ready job. Never reopen the original queue entry."""
     if not re.fullmatch(r"\d{8}-\d{6}-[a-f0-9]{8}", name):
@@ -280,6 +300,12 @@ def run_job(job):
     summary = publish(dest, config["title"], replay, checks)
     if (job/"focus-error.json").exists() and not replay:
         summary["focus_error"] = True
+    update("selection")
+    try:
+        summary["selection"] = shortlist(job, dest, config, verify=config.get("focus", False))
+    except (ValueError, KeyError, TypeError, RuntimeError, OSError, subprocess.SubprocessError) as err:
+        atomic(job/"selection-error.json", dict(error=type(err).__name__))
+        summary["selection_error"] = True
     update("ready", summary=summary)
 
 
@@ -317,10 +343,16 @@ def main():
     run.add_argument("--retry")
     gaps = commands.add_parser("gaps")
     gaps.add_argument("job_id")
+    select = commands.add_parser("selection")
+    select.add_argument("job_id")
+    select.add_argument("--verify", action="store_true")
+    select.add_argument("--cached-only", action="store_true")
     args = cli.parse_args()
     if args.command == "queue":
         print(enqueue(args.source if args.source.startswith("https://") else Path(args.source),
                       args.title, args.hints, args.focus))
+    elif args.command == "selection":
+        print(encode(select_finished(args.job_id, args.verify, args.cached_only)))
     elif args.command == "gaps":
         print(encode(recover_finished(args.job_id)))
     else:
