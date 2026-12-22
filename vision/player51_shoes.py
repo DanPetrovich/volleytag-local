@@ -140,7 +140,7 @@ def phases(times, results):
         last = t, target, i
 
 
-def scan(video, cache, side, output):
+def scan(video, cache, side, output, *, shoe_model=None):
     """Read an unmodified fused cache. Never assign to, or overwrite, source track IDs."""
     import cv2
 
@@ -155,6 +155,9 @@ def scan(video, cache, side, output):
     times = cache["times"]
     if not times or times[0] < 0:
         raise ValueError("expected nonnegative video times")
+    if shoe_model is not None:
+        from player51_shoe_net import load_model, rescore
+        model = load_model(shoe_model)
     groups, direct = [], []
     cap = cv2.VideoCapture(str(video))
     try:
@@ -168,7 +171,10 @@ def scan(video, cache, side, output):
                               key=lambda c: c["direct_confidence"], default=None))
             observations = (observe(frame, c, side) for c in candidates
                             if c["source"] in ("generic", "both"))
-            groups.append([c for c in observations if c])
+            group = [c for c in observations if c]
+            if shoe_model is not None:
+                group = rescore(model, frame, group)
+            groups.append(group)
     finally:
         cap.release()
     results = track(times, groups)
@@ -199,5 +205,8 @@ if __name__ == "__main__":
     parser.add_argument("cache", type=Path)
     parser.add_argument("--side", required=True, choices=["near", "far"])
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--shoe-model", type=Path,
+                        help="Use locally trained footwear CNN scores instead of the color rule")
     args = parser.parse_args()
-    scan(args.video, json.loads(args.cache.read_text(encoding="utf-8")), args.side, args.output)
+    scan(args.video, json.loads(args.cache.read_text(encoding="utf-8")), args.side, args.output,
+         shoe_model=args.shoe_model)
