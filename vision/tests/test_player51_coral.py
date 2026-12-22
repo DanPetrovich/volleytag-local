@@ -37,5 +37,18 @@ class CoralCue(unittest.TestCase):
         frame = np.zeros((200, 320, 3), dtype="uint8")
         frame[90:100, 120:150] = [115, 128, 225]
         self.assertGreater(coral.fraction(frame, [120, 45, 150, 100], "far"), .1)
+        self.assertGreater(coral.contrast_score(frame, [120, 45, 150, 100], "far"), .1)
+        frame[90:103, :] = [115, 128, 225]
+        self.assertEqual(coral.contrast_score(frame, [120, 45, 150, 100], "far"), 0.)
         frame[45:80] = 224
         self.assertEqual(coral.fraction(frame, [120, 45, 150, 100], "far"), 0.)
+
+    def test_contrast_is_opt_in_and_hidden_feet_are_neutral(self):
+        with patch.object(coral, "contrast_score", return_value=0.) as measure:
+            rows = [self.direct, self.cue]
+            with patch.object(coral, "fraction", return_value=.2):
+                self.assertIs(coral.choose(None, rows, "far")[0], self.cue)
+            measure.assert_not_called()
+            self.assertEqual(coral.choose(None, rows, "far", local_contrast=True),
+                             (self.direct, None))
+            measure.assert_called_once()

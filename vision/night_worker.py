@@ -23,8 +23,13 @@ from paired_review import (align, apply_recovery, digest, encode, freeze, local,
 
 ROOT = Path("vision/runs")
 QUEUE = ROOT / "night-queue"
-DEFAULT = ("Команда в чёрном с зелёной полосой. №51, яркие розовые кроссовки. "
-           "Определи стороны и строку табло по игре. Не путай с №5, №54 и №57.")
+BASE_HINTS = ("№51 в чёрной форме с зелёной полосой. Не путай с №5, №54 и №57. "
+              "Определи стороны и строку табло по игре.")
+ORANGE_HINT = ("У №51 ярко-оранжевые кроссовки, на видео могут выглядеть коралловыми или розовыми. "
+               "Если сомневаешься между №51 и №57, сравни обувь до и после эпизода и проследи "
+               "движение от кадра с читаемым номером. Если стопы скрыты, это не исключает №51. "
+               "Цвет сам по себе не доказывает личность или касание.")
+DEFAULT = BASE_HINTS + " " + ORANGE_HINT
 LINK = re.compile(r"https://(?:www\.)?(?:(?:vkvideo\.ru|vk\.com)/video-?[0-9]+_[0-9]+"
                   r"|(?:youtube\.com/(?:watch\?v=|live/)|youtu\.be/)[a-zA-Z0-9_-]{11})")
 
@@ -46,9 +51,16 @@ def url(value):
     return clean
 
 
-def enqueue(source, title, hints=DEFAULT, focus=False):
+def enqueue(source, title, hints=None, focus=False, *, orange=None):
+    # Explicit descriptions (including older forms) are complete by default.
+    if orange is None:
+        orange = hints is None
+    if hints is None:
+        hints = BASE_HINTS
     if not 1 <= len(title.strip()) <= 100 or not 1 <= len(hints.strip()) <= 450:
         raise ValueError("Проверь название и описание игрока")
+    if orange and ORANGE_HINT not in hints:
+        hints = hints.strip() + " " + ORANGE_HINT
     if isinstance(source, Path):
         if not source.is_file() or source.suffix.lower() != ".mp4":
             raise ValueError("Нет исходного MP4")
@@ -337,7 +349,10 @@ def main():
     add = commands.add_parser("queue")
     add.add_argument("source")
     add.add_argument("--title", required=True)
-    add.add_argument("--hints", default=DEFAULT)
+    appearance = add.add_mutually_exclusive_group()
+    appearance.add_argument("--hints", help="Полное описание игрока вместо стандартного")
+    appearance.add_argument("--no-orange", action="store_const", const=BASE_HINTS, dest="hints",
+                            help="Для архивных игр без оранжевых кроссовок")
     add.add_argument("--focus", action="store_true")
     run = commands.add_parser("run")
     run.add_argument("--retry")

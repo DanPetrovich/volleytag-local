@@ -1,10 +1,12 @@
 import json
+import io
 import os
 from pathlib import Path
 import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+from urllib.parse import urlencode
 
 root = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(root), str(root/"vision")]
@@ -12,6 +14,7 @@ import night_server as server
 import night_worker as worker
 import night_reader as reader
 import night_focus
+import score_gaps
 import export_paired_reel as reel
 
 
@@ -46,6 +49,55 @@ class NightQueue(unittest.TestCase):
                 worker.url(link)
         self.assertEqual(worker.enqueue(self.video,"Once"),self.job)
         self.assertIn("A &lt; B", server.dashboard())
+
+    def test_orange_shoes_are_a_positive_cue_for_new_jobs_only(self):
+        hints = worker.read(self.job/"job.json")["hints"]
+        self.assertEqual(hints, worker.DEFAULT)
+        self.assertIn("оранжевые", hints)
+        self.assertIn("№57", hints)
+        self.assertIn("стопы скрыты", hints)
+        for prompt in [reader.instruction(0, 10, hints),
+                       score_gaps.instruction(dict(set=2, start=0, end=10), hints),
+                       *(night_focus.instruction([], hints, fps) for fps in (3, 4))]:
+            self.assertEqual(prompt.count(worker.ORANGE_HINT), 1)
+        old = worker.enqueue("https://vkvideo.ru/video-123_432", "Archive", "Белая обувь")
+        self.assertEqual(worker.enqueue("https://vkvideo.ru/video-123_432", "Again"), old)
+        self.assertEqual(worker.read(old/"job.json")["hints"], "Белая обувь")
+
+    def test_queue_form_stores_selected_appearance_and_focus(self):
+        page = server.dashboard()
+        self.assertIn('name="orange" value="yes" checked', page)
+        self.assertIn(worker.BASE_HINTS, page)
+        self.assertNotIn(worker.ORANGE_HINT, page)
+        for orange in (True, False):
+            source = f"https://vkvideo.ru/video-123_9{int(orange)}"
+            fields = dict(title="Игра", url=source, hints="Дальняя сторона", focus="yes")
+            if orange:
+                fields["orange"] = "yes"
+            raw = urlencode(fields).encode()
+            handler = object.__new__(server.Handler)
+            handler.path = "/queue"
+            handler.server = type("Server", (), {"server_port": 18765})()
+            handler.headers = {"Origin": "http://localhost:18765", "Host": "localhost:18765",
+                               "Content-Length": str(len(raw))}
+            handler.rfile = io.BytesIO(raw)
+            with patch.object(handler, "send_response") as response, \
+                    patch.object(handler, "send_header"), patch.object(handler, "end_headers"):
+                handler.do_POST()
+            response.assert_called_once_with(303)
+            job = next(worker.read(f) for f in worker.QUEUE.glob("*/job.json")
+                       if worker.read(f)["source"] == source)
+            self.assertTrue(job["focus"])
+            self.assertEqual(job["hints"], fields["hints"] + (" "+worker.ORANGE_HINT if orange else ""))
+
+    def test_cli_custom_description_and_archive_override(self):
+        for i, (args, expected) in enumerate([([], worker.DEFAULT), (["--no-orange"], worker.BASE_HINTS),
+                                              (["--hints", "Старая игра"], "Старая игра")]):
+            url = f"https://vkvideo.ru/video-123_8{i}"
+            with patch.object(sys, "argv", ["worker", "queue", url, "--title", "Test", *args]), \
+                    patch("builtins.print") as saved, patch.object(os, "umask"):
+                worker.main()
+            self.assertEqual(worker.read(saved.call_args.args[0]/"job.json")["hints"], expected)
 
     def test_gate_requires_contact_and_consistent_scores(self):
         rows = [rally(i) for i in range(4)]

@@ -15,7 +15,7 @@ from range_server import RangeRequestHandler
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT/"vision"))
-from night_worker import DEFAULT, QUEUE, enqueue, read, atomic
+from night_worker import BASE_HINTS, QUEUE, enqueue, read, atomic
 from paired_review import RESULTS
 from participation import review_data
 
@@ -122,7 +122,7 @@ def dashboard():
             text += " · " + LABELS.get(state.get("step"),"") + " · " + escape(state.get("error",""))
         cards.append(f'<article><b>{name}</b><p>{text}</p>{links}</article>')
     empty = "<p>Здесь появятся твои матчи и ссылки на разбор.</p>"
-    return template.replace("__HINTS__", escape(DEFAULT)).replace("__GAMES__", "".join(cards) or empty)
+    return template.replace("__HINTS__", escape(BASE_HINTS)).replace("__GAMES__", "".join(cards) or empty)
 
 
 class Handler(RangeRequestHandler):
@@ -167,10 +167,10 @@ class Handler(RangeRequestHandler):
                 raise ValueError("invalid size")
             raw = self.rfile.read(n).decode()
             if self.path == "/queue":
-                fields = parse_qs(raw,max_num_fields=4)
+                fields = parse_qs(raw,max_num_fields=5)
                 with WRITES:
                     enqueue(fields["url"][0], fields["title"][0], fields["hints"][0],
-                            fields.get("focus") == ["yes"])
+                            fields.get("focus") == ["yes"], orange=fields.get("orange") == ["yes"])
                 self.send_response(303)
                 self.send_header("Location","/")
                 self.end_headers()
