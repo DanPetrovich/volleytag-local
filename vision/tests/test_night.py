@@ -56,6 +56,9 @@ class NightQueue(unittest.TestCase):
         self.assertIn("оранжевые", hints)
         self.assertIn("№57", hints)
         self.assertIn("стопы скрыты", hints)
+        self.assertIn("В своей команде только №51", hints)
+        self.assertIn("При потере", hints)
+        self.assertLessEqual(len(hints), 450)
         for prompt in [reader.instruction(0, 10, hints),
                        score_gaps.instruction(dict(set=2, start=0, end=10), hints),
                        *(night_focus.instruction([], hints, fps) for fps in (3, 4))]:
