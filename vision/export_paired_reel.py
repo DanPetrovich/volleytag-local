@@ -10,7 +10,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from paired_review import WEB, add_replays, encode, save_once, snapshot
+from paired_review import WEB, add_replays, apply_recovery, encode, save_once, snapshot
 
 
 def clock(t):
@@ -20,12 +20,14 @@ def clock(t):
 
 def chapters(rows):
     out, elapsed = [], 0
-    for i, r in enumerate(rows, 1):
+    for r in rows:
         if not r["slots"]:
             continue
         start = max(0, math.floor((r["start"]-1.6)*25))
         frames = math.ceil((r["end"]+1.6)*25) - start
-        out.append(dict(index=i, offset=start/25, duration=frames/25, start=elapsed/25))
+        key = r["id"][1:]
+        out.append(dict(index=int(key) if key.isdigit() else key, offset=start/25,
+                        duration=frames/25, start=elapsed/25))
         elapsed += frames
     return out
 
@@ -83,17 +85,27 @@ def captions(r, chapter, labels, position):
     return "\n".join(line) + "\n"
 
 
-def export(folder, jobs, replay=None):
+def extended_lock(lock, replay, recovery):
+    parts = [lock, replay]
+    if recovery:
+        parts.append(recovery)
+    return hashlib.sha256(encode(parts).encode()).hexdigest()
+
+
+def export(folder, jobs, replay=None, recovery=None):
     data, lock = snapshot(folder)
     video = Path(data["video"]).resolve()
+    apply_recovery(data["rows"], recovery)
     if replay:
         add_replays(data["rows"], replay)
-        lock = hashlib.sha256(encode([lock, replay]).encode()).hexdigest()
-    target = folder/("extended.mp4" if replay else "highlights.mp4")
-    metadata = folder/("extended.json" if replay else "chapters.json")
+    if replay or recovery:
+        lock = extended_lock(lock, replay, recovery)
+    target = folder/("extended.mp4" if replay or recovery else "highlights.mp4")
+    metadata = folder/("extended.json" if replay or recovery else "chapters.json")
     if target.exists() or metadata.exists():
         raise FileExistsError("a reel already exists")
     cuts = chapters(data["rows"])
+    by_id = {r["id"]:r for r in data["rows"]}
     if not cuts:
         raise ValueError("no predicted contacts")
     labels = json.loads(subprocess.check_output(
@@ -107,7 +119,7 @@ def export(folder, jobs, replay=None):
 
         def build(index):
             ch = cuts[index]
-            r = data["rows"][ch["index"]-1]
+            r = by_id["r"+str(ch["index"])]
             name = f"clip{index:03}"
             text = captions(r, ch, labels, f"{index+1} / {len(cuts)}")
             (work/(name+".ass")).write_text(text, encoding="utf-8")

@@ -108,7 +108,7 @@ test("priority compares participation and points, including uncertainty and shar
   assert.ok(priority({a:{events:[extra]},b:{events:[extra]}}));
 });
 
-function sandbox() {
+function sandbox(page=data, hash="") {
   const root = path.join(__dirname, "../../web");
   const source = file => fs.readFileSync(path.join(root, file), "utf8");
   function node(tag) {
@@ -121,7 +121,7 @@ function sandbox() {
   }
   const dom = Object.fromEntries([...source("paired-review.html").matchAll(/\bid="([^"]+)"/g)]
     .map(([,id])=>[id,node(id)]));
-  dom.data.textContent = JSON.stringify(data);
+  dom.data.textContent = JSON.stringify(page);
   const video = node("video");
   let store = null, posts = 0;
   const fetch = async (url,opt) => {
@@ -136,7 +136,7 @@ function sandbox() {
   let now=0;
   const ctx=vm.createContext({document:{getElementById:id=>dom[id],querySelector:()=>video,createElement:node},
     performance:{now:()=>now},setInterval() {},clearInterval() {},
-    history:{replaceState() {}}, navigator:{}, location:{hash:""},fetch,
+    history:{replaceState() {}}, navigator:{}, location:{hash},fetch,
     Option:function Option(label,value){return {...node("option"),label,value};}});
   vm.runInContext(source("scouting.js"),ctx);
   vm.runInContext(source("paired-review.js"),ctx);
@@ -190,4 +190,25 @@ test("actual page saves only the selected contact, detects a stale tab and suppo
   await select(0,"");
   assert.equal(read().answers["r2.1"],undefined);
   assert.equal(posts(),4);
+});
+
+test("score jumps show recovered rallies separately and link unresolved video", async () => {
+  const page=structuredClone(data);
+  const event={...extra,result:null,grade_status:"check"};
+  const row=structuredClone(page.rows[1]);
+  Object.assign(row,{id:"r1a",recovered:true,partial:true,flags:["check","grade"],
+    slots:[{id:"r1a.1",a:event,b:event}]});
+  Object.assign(page.rows[1],{flags:["gap"],score_gap:{start:18,end:40,status:"unconfirmed"}});
+  page.rows.splice(1,0,row);
+  const {dom,posts}=sandbox(page,"#gaps");
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(dom.position.textContent,"1 / 2");
+  assert.match(dom.rally.textContent,/№1a /);
+  assert.match(dom.reason.textContent,/Видна только часть/);
+  assert.equal(review.chosen(row.slots[0],{}),null);
+  assert.equal(review.valid(row.slots[0],"a"),false);
+  dom.next.click();
+  assert.match(dom.reason.textContent,/к следующему розыгрышу/);
+  assert.equal(dom.reason.children.at(-1).href,"/demo.mp4#t=18,40");
+  assert.equal(posts(),0);
 });

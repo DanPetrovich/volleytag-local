@@ -21,6 +21,7 @@ const PairReview = ((Scouting) => {
   }
   const filters = {
     priority: ["Участие и очки", priority],
+    gaps: ["Скачки счёта", r => r.recovered || r.flags.includes("gap")],
     zoom: ["Нашлись при повторе", r => r.slots.some(s => s.zoom)],
     missing: ["Только в журнале", r => !!r.journal?.length && !sources(r).length],
     extra: ["Только у ИИ", r => r.journal?.length === 0 && !!sources(r).length],
@@ -117,14 +118,17 @@ function startPairedReview() {
     const head = el("tr","");
     head.append(...["Весь матч","ИИ 1","ИИ 2"].map(label => el("th",label)));
     table.append(head);
-    metric("Нашли из отмеченных розыгрышей",(_,s) => s.shared + " / " + report.journal.rallies);
+    metric(report.unassigned ? "Нашли среди привязанных к видео" : "Нашли из отмеченных розыгрышей",(_,s) => s.shared + " / " + report.journal.rallies);
     metric("Сверх журнала",(_,s) => s.rallies - s.shared);
     metric("Касания",s => s.events);
     metric("Совпали по времени ±2 с",s => s.strict + " / " + s.marked);
     metric("Совпали по типу среди пар",s => s.same_type + " / " + s.pairs);
     metric("Совпали тип и оценка",s => s.same_grade + " / " + s.pairs);
     metric("Совпали личные очки по действиям",s => s.same_points + " / " + s.marked_points);
-    $("coverage").textContent = "Вместе нашли " + report.union.shared + " из " + report.journal.rallies +
+    $("coverage").textContent = report.unassigned ?
+      "Охват матча неполный. Вне найденных розыгрышей осталось касаний из журнала — " +
+      report.unassigned + " (" + data.outside.map(e => precise(e.time_s)).join(", ") + ")." :
+      "Вместе нашли " + report.union.shared + " из " + report.journal.rallies +
       " отмеченных розыгрышей. Ещё " + (report.union.rallies-report.union.shared) + " появились только у ИИ.";
   }
   let filter, list, current, focus, left, right, answers = {};
@@ -394,10 +398,27 @@ function startPairedReview() {
     $("seek").max = right;
     $("rally").textContent = "№" + number(r) + " · Партия " + r.set;
     $("score").textContent = score(r.a || r.b);
-    const flags = r.flags.map(f => reasons[f]);
+    const flags = r.flags.map(f => r.recovered && f === "grade" ? "Без оценки" : reasons[f]);
+    if (r.recovered) {
+      flags.unshift("Нашли по скачку счёта" + (r.partial ? ". Видна только часть розыгрыша" : ""));
+      flags.push("В статистику попадут только подтверждённые действия");
+    }
+    const gap = r.score_gap;
+    if (gap) {
+      const why = {disputed:"Просмотры расходятся", ambiguous:"Не удалось выделить одно очко",
+        unconfirmed:"Игру и счёт не удалось подтвердить", failed:"Ошибка просмотра", invalid:"Некорректный ответ"};
+      flags.push(why[gap.status], "Решения ниже относятся к следующему розыгрышу");
+    }
     if (r.slots.some(s => s.zoom)) flags.push("Найдено при повторе · уточни действие и исход");
     if (r.different) flags.push("Расхождение с журналом");
     $("reason").textContent = flags.join(" · ") || "Оба просмотра совпали";
+    if (gap && gap.end > gap.start) {
+      const link = el("a","Открыть промежуток " + stamp(gap.start) + "–" + stamp(gap.end));
+      link.href = data.video + "#t=" + gap.start + "," + gap.end;
+      link.target = "_blank";
+      link.rel = "noopener";
+      $("reason").append(" ",link);
+    }
     focus = r.slots[0].a || r.slots[0].b;
     history.replaceState(null,"","#" + r.id);
     refresh();

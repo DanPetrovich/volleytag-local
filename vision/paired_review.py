@@ -3,6 +3,7 @@
 
 import argparse
 from bisect import bisect_right
+from copy import deepcopy
 from datetime import datetime, timezone
 from functools import lru_cache
 import hashlib
@@ -172,7 +173,7 @@ def journal_slots(rows, journal):
     return outside
 
 
-def agreement(rows, side):
+def agreement(rows, side, outside=()):
     """Compare a locked read with assigned log entries, independently of other readers."""
     events, manual, pairs = [], [], []
     for r in rows:
@@ -182,16 +183,16 @@ def agreement(rows, side):
         pairs.extend((log[i], pred[j]) for i, j in align(log, stamped, math.inf, delay=1.68))
         events.extend(stamped)
         manual.extend(log)
-    return dict(events=len(events), marked=len(manual), pairs=len(pairs),
+    return dict(events=len(events), marked=len(manual)+len(outside), pairs=len(pairs),
                 strict=len(align(manual, events, 2)),
                 same_type=sum(u["action"] == v["action"] for u, v in pairs),
                 same_grade=sum(grade(u) == grade(v) for u, v in pairs),
                 points=sum(grade(e) in POINTS for e in events),
-                marked_points=sum(grade(e) in POINTS for e in manual),
+                marked_points=sum(grade(e) in POINTS for e in (*manual, *outside)),
                 same_points=sum(grade(u) in POINTS and grade(v) == grade(u) for u, v in pairs))
 
 
-def summary(rows):
+def summary(rows, outside=()):
     contacts = [r for r in rows if any(f in r["flags"] for f in ("contact", "check", "boundary", "gap"))]
     def group(rs):
         return dict(rallies=len(rs), seconds=round(sum(r["end"]-r["start"] for r in rs), 2))
@@ -200,6 +201,11 @@ def summary(rows):
                   grades=group([r for r in rows if "grade" in r["flags"]]),
                   boundaries=group([r for r in rows if "boundary" in r["flags"]]),
                   gaps=group([r for r in rows if "gap" in r["flags"]]))
+    recovered = [r for r in rows if r.get("recovered")]
+    if recovered or any("score_gap" in r for r in rows):
+        candidates = sum(bool(r["a"]["events"] or r["b"]["events"]) for r in recovered)
+        report["recovery"] = dict(**group(recovered), candidates=candidates,
+                                  partial=sum(r["partial"] for r in recovered))
     for side in ("a", "b", "union"):
         selected = [r for r in rows if any((r[s] or {}).get("events")
                                           for s in ("ab" if side == "union" else side))]
@@ -208,7 +214,8 @@ def summary(rows):
             report[side]["shared"] = sum(bool(r["journal"]) for r in selected)
     if "journal" in rows[0]:
         report["journal"] = group([r for r in rows if r["journal"]])
-        report["agreement"] = {k: agreement(rows, k) for k in ("a", "b")}
+        report["unassigned"] = len(outside)
+        report["agreement"] = {k: agreement(rows, k, outside) for k in ("a", "b")}
     return report
 
 
@@ -335,6 +342,37 @@ def snapshot(folder):
     return data, frozen
 
 
+def apply_recovery(rows, checks):
+    """Expand a fresh copy from snapshot. Preserve all original rally and slot IDs."""
+    if not checks:
+        return
+    if checks.keys() - {r["id"] for r in rows if "gap" in r["flags"]}:
+        raise ValueError("wrong score gap")
+    expanded = []
+    for r in rows:
+        g = checks.get(r["id"])
+        if g:
+            if not expanded:
+                raise ValueError("missing left anchor")
+            prev = expanded[-1]
+            if (g["id"] != r["id"] or g["set"] != r["set"] or prev["set"] != r["set"]
+                    or (g["start"], g["end"]) != (prev["end"], r["start"])):
+                raise ValueError("changed score gap")
+            if g["status"] == "recovered":
+                play = deepcopy(g["row"])
+                if (play["id"] != prev["id"]+"a" or play["set"] != r["set"] or
+                        not prev["end"] <= play["start"] < play["end"] <= r["start"] or
+                        any(play[k]["before"] != prev[k]["after"] or
+                            play[k]["after"] != r[k]["before"] for k in ("a", "b"))):
+                    raise ValueError("inconsistent recovered rally")
+                expanded.append(play)
+                r["flags"].remove("gap")
+            else:
+                r["score_gap"] = {k:g[k] for k in ("start", "end", "status")}
+        expanded.append(r)
+    rows[:] = expanded
+
+
 def add_replays(rows, replay):
     """Add separate suggestions after the two-reader comparison. Never assign a grade."""
     for r in rows:
@@ -350,11 +388,12 @@ def add_replays(rows, replay):
             r["slots"].append(dict(a=None, b=None, zoom=proposal))
 
 
-def render(folder, title, journal=None, replay=None):
+def render(folder, title, journal=None, replay=None, recovery=None):
     """Write a private page once. Keep any existing decisions tied to the exact data."""
     target = local(folder/"answers.json", ".json")
     data, frozen = snapshot(folder)
     rows = data["rows"]
+    apply_recovery(rows, recovery)
     outside = []
     if replay:
         if journal:
@@ -368,7 +407,7 @@ def render(folder, title, journal=None, replay=None):
             row["slots"].append(dict(a=None, b=None))
         for n, s in enumerate(row["slots"], 1):
             s["id"] = f'{row["id"]}.{n}'
-    result = summary(rows)
+    result = summary(rows, outside)
     if replay:
         result["replay"] = dict(checked=len(replay), found=sum(bool(p["events"]) for p in replay.values()))
     result["unassigned"] = len(outside)

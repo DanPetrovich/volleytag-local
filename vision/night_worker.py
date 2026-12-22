@@ -4,7 +4,6 @@
 import argparse
 from datetime import datetime, timezone
 import fcntl
-import hashlib
 import json
 import math
 import os
@@ -14,11 +13,12 @@ import shutil
 import subprocess
 import tempfile
 
-from export_paired_reel import export
+from export_paired_reel import export, extended_lock
 import night_focus
+import score_gaps
 from night_reader import analyze, intervals, recover, read_part
-from paired_review import (align, digest, encode, freeze, local, read, render, save_once,
-                           snapshot, validate)
+from paired_review import (align, apply_recovery, digest, encode, freeze, local, read,
+                           render, save_once, snapshot, summary as summarize, validate)
 
 ROOT = Path("vision/runs")
 QUEUE = ROOT / "night-queue"
@@ -168,25 +168,65 @@ def assemble(job, parts, duration):
     return dest
 
 
-def publish(dest, title, replay=None):
+def publish(dest, title, replay=None, recovery=None):
     data, lock = snapshot(dest)
     video = dest/"highlights.mp4"
     if data["summary"]["union"]["rallies"] and not video.exists():
         export(dest, 1)
     if video.exists() and read(dest/"chapters.json")["lock"] != lock:
         raise ValueError("video lock mismatch")
-    if replay and any(r["events"] for r in replay.values()):
+    apply_recovery(data["rows"], recovery)
+    summary = summarize(data["rows"])
+    if (summary.get("recovery", {}).get("candidates") or
+            replay and any(r["events"] for r in replay.values())):
         if not (dest/"extended.mp4").exists():
-            export(dest, 1, replay)
-        expected = hashlib.sha256(encode([lock, replay]).encode()).hexdigest()
+            export(dest, 1, replay, recovery)
+        expected = extended_lock(lock, replay, recovery)
         if read(dest/"extended.json")["lock"] != expected:
             raise ValueError("supplemental video lock mismatch")
     if not (dest/"index.html").exists():
-        render(dest, title, replay=replay)
-    summary = data["summary"]
+        render(dest, title, replay=replay, recovery=recovery)
     if replay:
         summary["replay"] = dict(checked=len(replay), found=sum(bool(p["events"]) for p in replay.values()))
     return summary
+
+
+def recover_finished(name):
+    """Build a separate view of a ready job. Never reopen the original queue entry."""
+    if not re.fullmatch(r"\d{8}-\d{6}-[a-f0-9]{8}", name):
+        raise ValueError("invalid job")
+    job = QUEUE/name
+    base, dest = job/"morning", job/"recovered"
+    with (QUEUE/"worker.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        state = read(job/"state.json")
+        if state["state"] != "ready":
+            raise ValueError("job not ready")
+        if (dest/"summary.json").exists():
+            return read(dest/"summary.json")
+        if state["summary"].get("recovery"):
+            return state["summary"]
+        config = read(job/"job.json")
+        replay = None
+        if state["summary"].get("replay"):
+            replay = night_focus.review(base, config["hints"], job/"focus", cached_only=True)
+        checks = score_gaps.review(base, config["hints"], job/"score-gaps")
+        if not checks:
+            return state["summary"]
+        dest.mkdir(exist_ok=True)
+        for key in ("forecast.json", "forecast.sha256", "chapters.json", "highlights.mp4"):
+            if not (base/key).exists():
+                continue
+            if (dest/key).exists():
+                if not (dest/key).samefile(base/key):
+                    raise ValueError("different original")
+            else:
+                os.link(base/key, dest/key)
+        report = publish(dest, config["title"]+" · Проверка пропусков", replay, checks)
+        if state["summary"].get("focus_error"):
+            report["focus_error"] = True
+        atomic(dest/"summary.json", report)
+        return report
 
 
 def run_job(job):
@@ -226,6 +266,8 @@ def run_job(job):
         raise RuntimeError("запись изменилась во время просмотра")
     update("export")
     dest = assemble(job, [job/f"part-{i:03d}" for i in range(len(sections))], duration)
+    update("gaps")
+    checks = score_gaps.review(dest, config["hints"], job/"score-gaps")
     replay = None
     if config.get("focus"):
         update("focus")
@@ -234,8 +276,8 @@ def run_job(job):
         except (ValueError, KeyError, TypeError, RuntimeError, OSError, subprocess.SubprocessError) as err:
             # A supplemental read must not block the base report.
             atomic(job/"focus-error.json", dict(error=type(err).__name__))
-        update("export")
-    summary = publish(dest, config["title"], replay)
+    update("export")
+    summary = publish(dest, config["title"], replay, checks)
     if (job/"focus-error.json").exists() and not replay:
         summary["focus_error"] = True
     update("ready", summary=summary)
@@ -273,10 +315,14 @@ def main():
     add.add_argument("--focus", action="store_true")
     run = commands.add_parser("run")
     run.add_argument("--retry")
+    gaps = commands.add_parser("gaps")
+    gaps.add_argument("job_id")
     args = cli.parse_args()
     if args.command == "queue":
         print(enqueue(args.source if args.source.startswith("https://") else Path(args.source),
                       args.title, args.hints, args.focus))
+    elif args.command == "gaps":
+        print(encode(recover_finished(args.job_id)))
     else:
         drain(args.retry)
 

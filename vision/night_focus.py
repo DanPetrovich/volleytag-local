@@ -75,7 +75,7 @@ def validate_batch(group, rows):
             last = e["time_s"]
 
 
-def review(dest, hints, cache):
+def review(dest, hints, cache, *, cached_only=False):
     data, lock = snapshot(dest)
     cache.mkdir(parents=True, exist_ok=True)
 
@@ -87,6 +87,8 @@ def review(dest, hints, cache):
                 raise ValueError("stale replay")
             rows = packet["rows"]
             validate_batch(group, rows)
+        elif cached_only:
+            raise ValueError("missing replay cache")
         else:
             with tempfile.TemporaryDirectory(dir=cache) as tmp:
                 pages = [p for r in group for p in frames(data["video"], Path(tmp), r)]

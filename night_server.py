@@ -20,10 +20,11 @@ from paired_review import RESULTS
 
 SERVICE_PORT = 18765
 JOB = r"vision/runs/night-queue/\d{8}-\d{6}-[a-f0-9]{8}"
-PRIVATE = re.compile(rf"{JOB}/(?:source\.mp4|morning/(?:index\.html|answers\.json|highlights\.mp4|extended\.mp4))")
+PRIVATE = re.compile(rf"{JOB}/(?:source\.mp4|(?:morning|recovered)/(?:index\.html|answers\.json|highlights\.mp4|extended\.mp4))")
 WRITES = threading.Lock()
 LABELS = dict(wait="В очереди", source="Получаю запись", pilot="Проверяю фрагмент",
-              review="Разбираю игру", focus="Проверяю крупные кадры", export="Собираю нарезку", ready="Готово",
+              review="Разбираю игру", gaps="Ищу пропущенные розыгрыши",
+              focus="Проверяю крупные кадры", export="Собираю нарезку", ready="Готово",
               inspect="Проба не пройдена. Нужна проверка записи и номера игрока.",
               error="Обработка остановлена")
 
@@ -61,10 +62,12 @@ def dashboard():
         text = LABELS[key]
         links = ""
         if key == "ready":
-            s = state["summary"]
+            extra = job/"recovered/summary.json"
+            s = read(extra) if extra.is_file() else state["summary"]
             text = (f'{s["visible"]["rallies"]} розыгрышей · {s["union"]["rallies"]} с возможным участием'
                     f' · {s["contacts"]["rallies"]} для проверки касаний')
-            base = "/"+job.as_posix()+"/morning/"
+            folder = job/("recovered" if extra.is_file() else "morning")
+            base = "/"+folder.as_posix()+"/"
             links = f'<a href="{base}index.html#priority">Открыть разбор</a>'
             if s.get("focus_error"):
                 text += " · дополнительный просмотр не завершён"
@@ -73,9 +76,16 @@ def dashboard():
                 text += f' · ещё {found} после повтора'
                 if found:
                     links += f'<a href="{base}index.html#zoom">Новые моменты · {found}</a>'
-            if (job/"morning/extended.mp4").exists():
-                links += f'<a href="{base}extended.mp4">MP4 с повтором</a>'
-            if (job/"morning/highlights.mp4").exists():
+            if "recovery" in s:
+                n = int(s["recovery"]["rallies"])
+                left = int(s["gaps"]["rallies"])
+                text += f' · восстановлено {n} · осталось скачков счёта {left}'
+                links += f'<a href="{base}index.html#gaps">Скачки счёта · {n+left}</a>'
+            if extra.is_file():
+                links += f'<a href="/{job.as_posix()}/morning/index.html">Первый разбор и его решения</a>'
+            if (folder/"extended.mp4").exists():
+                links += f'<a href="{base}extended.mp4">Расширенный MP4</a>'
+            if (folder/"highlights.mp4").exists():
                 links += f'<a href="{base}highlights.mp4">Исходная нарезка</a>'
         elif key in ("review","pilot"):
             done = len(list(job.glob("part-*/[ab].json")))
