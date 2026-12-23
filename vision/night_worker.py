@@ -51,7 +51,7 @@ def url(value):
     return clean
 
 
-def enqueue(source, title, hints=None, focus=False, *, orange=None):
+def enqueue(source, title, hints=None, focus=False, *, orange=None, tracking=False):
     # Explicit descriptions (including older forms) are complete by default.
     if orange is None:
         orange = hints is None
@@ -74,7 +74,10 @@ def enqueue(source, title, hints=None, focus=False, *, orange=None):
     name = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-") + os.urandom(4).hex()
     job = QUEUE/name
     job.mkdir()
-    atomic(job/"job.json", dict(source=source, title=title.strip(), hints=hints.strip(), focus=focus))
+    config = dict(source=source, title=title.strip(), hints=hints.strip(), focus=focus)
+    if tracking:
+        config["tracking"] = dict(orange=orange)
+    atomic(job/"job.json", config)
     return job
 
 
@@ -261,6 +264,15 @@ def recover_finished(name):
         return report
 
 
+def run_tracking(job):
+    """Keep the original report usable even if tracking dependencies or the reader fail."""
+    try:
+        subprocess.run([".venv-tracking/bin/python", "-u", "vision/night_tracking.py", job.name],
+                       check=True, timeout=10800, env=dict(os.environ, YOLO_AUTOINSTALL="false"))
+    except (OSError, subprocess.SubprocessError) as exc:
+        atomic(job/"tracking-error.json", dict(error=type(exc).__name__))
+
+
 def run_job(job):
     config = read(job/"job.json")
     def update(state, **kwargs):
@@ -319,6 +331,8 @@ def run_job(job):
         atomic(job/"selection-error.json", dict(error=type(err).__name__))
         summary["selection_error"] = True
     update("ready", summary=summary)
+    if config.get("tracking") and "selection" in summary:
+        run_tracking(job)
 
 
 def drain(retry=None):
@@ -354,6 +368,7 @@ def main():
     appearance.add_argument("--no-orange", action="store_const", const=BASE_HINTS, dest="hints",
                             help="Для архивных игр без оранжевых кроссовок")
     add.add_argument("--focus", action="store_true")
+    add.add_argument("--tracking", action="store_true", help="also create a tracked comparison")
     run = commands.add_parser("run")
     run.add_argument("--retry")
     gaps = commands.add_parser("gaps")
@@ -365,7 +380,7 @@ def main():
     args = cli.parse_args()
     if args.command == "queue":
         print(enqueue(args.source if args.source.startswith("https://") else Path(args.source),
-                      args.title, args.hints, args.focus))
+                      args.title, args.hints, args.focus, tracking=args.tracking))
     elif args.command == "selection":
         print(encode(select_finished(args.job_id, args.verify, args.cached_only)))
     elif args.command == "gaps":

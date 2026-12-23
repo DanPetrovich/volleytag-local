@@ -15,14 +15,28 @@ const Selection = (() => {
     const review = rows.filter(r => r.decision === "review");
     const selected = rows.filter(r => answers[r.id] ? answers[r.id] !== "no" : r.decision !== "skip");
     const kept = rows.filter(r => r.decision==="keep" && answers[r.id]!=="no");
-    return {review, selected, kept, all:rows};
+    const groups = {review, selected, kept, all:rows};
+    const guided=rows.filter(r=>r.reason==="tracked");
+    const alternatives=review.filter(r=>r.alternatives?.length);
+    if (guided.length) groups.guided=guided;
+    if (alternatives.length) groups.alternatives=alternatives;
+    return groups;
+  }
+
+  function boxes(row, time) {
+    const samples=row?.tracking;
+    if (!samples?.length) return [];
+    const i=Math.round((time-samples[0][0])*4);
+    const frame=samples[i];
+    if (!frame || Math.abs(frame[0]-time)>.15) return [];
+    return frame.slice(1);
   }
 
   function nextPending(rows, answers, after) {
     const i = rows.indexOf(after)+1;
     return [...rows.slice(i), ...rows.slice(0,i)].find(r => !answers[r.id]);
   }
-  return {parse, groups, nextPending};
+  return {parse, groups, nextPending, boxes};
 })();
 
 if (typeof module !== "undefined") module.exports = Selection;
@@ -32,8 +46,10 @@ function startSelection() {
   const $ = id => document.getElementById(id);
   const data = JSON.parse($("data").textContent);
   const video = document.querySelector("video");
-  const names = {review:"Проверить",selected:"Подборка с запасом",kept:"Отобраны ИИ",all:"Все"};
+  const names = {review:"Проверить",selected:"Подборка с запасом",kept:"Отобраны ИИ",all:"Все",
+                 guided:"Подтверждены с трекером", alternatives:"Другая версия касания"};
   const reasons = {
+    tracked:"Повтор с рамками подтвердил действие. Сравни с исходными версиями ниже.",
     boundary:"Проверь границы и счёт. Решение относится только к этому розыгрышу.",
     empty:"Касания не нашли, но остались сомнения. Посмотри целиком.",
     uncertain:"Касание под вопросом. Версии расходятся или не хватает подтверждения.",
@@ -46,6 +62,35 @@ function startSelection() {
   const duration = t => Math.floor(t/60)+":"+String(Math.floor(t%60)).padStart(2,"0");
   const stamp = t => duration(t)+","+Math.floor(t*10+1e-6)%10;
   let answers={}, mode="review", list=[], row, saving=false, ready=false, auto=false;
+  if (data.tracking) {
+    $("legend").hidden=false;
+    let enabled=true;
+    const ctx=$("boxes").getContext("2d");
+    function paint() {
+      ctx.clearRect(0,0,1600,900);
+      if (!enabled) return;
+      Selection.boxes(row,video.currentTime).forEach((box,i)=>{
+        if (!box) return;
+        const [x,y,u,v]=box;
+        ctx.strokeStyle=i?"#ff81c7":"#46ebe3";
+        ctx.lineWidth=4;
+        ctx.strokeRect(x,y,u-x,v-y);
+      });
+    }
+    $("toggle").onclick=()=>{
+      enabled=!enabled;
+      $("toggle").setAttribute("aria-pressed",String(enabled));
+      $("toggle").textContent=enabled?"Скрыть рамки":"Показать рамки";
+      paint();
+    };
+    function tick() {
+      paint();
+      if (!video.paused) requestAnimationFrame(tick);
+    }
+    video.addEventListener("playing",tick);
+    video.addEventListener("seeked",paint);
+    video.addEventListener("pause",paint);
+  }
   const left = () => Math.max(0,row.start-1.6);
   const right = () => row.end+1.6;
   function button(text, fn, active) {
@@ -110,7 +155,7 @@ function startSelection() {
     row=r;
     $("rally").textContent="№"+r.id.slice(1)+" · Партия "+r.set;
     $("score").textContent=r.before.join("–")+" → "+r.after.join("–");
-    $("reason").textContent=r.partial?"Часть игры скрыта трансляцией. Если сомневаешься, оставь розыгрыш.":reasons[r.reason];
+    $("reason").textContent=r.explanation || (r.partial?"Часть игры скрыта трансляцией. Если сомневаешься, оставь розыгрыш.":reasons[r.reason]);
     $("gap").hidden=!(r.gap && r.gap.end>r.gap.start);
     if (!$("gap").hidden) $("gap").href=data.video+"#t="+r.gap.start+","+r.gap.end;
     $("more").href="index.html#"+r.id;
@@ -122,7 +167,8 @@ function startSelection() {
       $("notes").append(p);
       times.push(...reading.times);
     }
-    $("tips").replaceChildren(...times.sort((a,b)=>a-b).map(t=>button(stamp(t),()=>seek(t))));
+    $("tips").replaceChildren(...[...new Set(times)].sort((a,b)=>a-b).map(t=>
+      button((r.alternatives?.includes(t)?"Новая версия · ":"")+stamp(t),()=>seek(t))));
     $("seek").min=left();
     $("seek").max=right();
     draw();
@@ -168,6 +214,12 @@ function startSelection() {
 
   $("title").textContent=data.title;
   document.title="Участие · "+data.title;
+  const requested=data.tracking && data.rows.find(r=>"#"+r.id===location.hash);
+  if (data.tracking) {
+    const t=data.tracking;
+    $("title").textContent+=" · Эксперимент. На проверку "+t.before+" → "+
+      data.report.review.rallies+" · Ответы общие с исходной подборкой";
+  }
   for (const k of ["yes","no","unsure"]) $(k).onclick=()=>save(k);
   $("clear").onclick=()=>save(null);
   $("pending").onclick=()=>choose("review",Selection.nextPending(Selection.groups(data.rows,answers).review,answers,row));
@@ -205,11 +257,11 @@ function startSelection() {
     if (key) { e.preventDefault(); $(key).click(); }
   };
   video.src=data.video;
-  choose("review");
+  choose(requested?"all":"review",requested);
   fetch("selection.json",{cache:"no-store"}).then(async response=>{
     if (!response.ok && response.status!==404) throw Error("Не удалось загрузить решения.");
     answers=Selection.parse(data,response.ok?await response.json():null);
     ready=true;
-    choose(mode);
+    choose(mode,requested);
   }).catch(e=>{ $("error").textContent=e.message+" Доступен только просмотр."; });
 }

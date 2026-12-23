@@ -1,0 +1,7 @@
+# Use the CPU wheels for torch and torchvision on the Linux worker.
+torch==2.16.0
+torchvision==0.29.2
+ultralytics==8.4.198
+opencv-python==4.11.0.86
+numpy==2.5.5
+pillow==13.0.0

@@ -21,7 +21,8 @@ from participation import review_data
 
 SERVICE_PORT = 18765
 JOB = r"vision/runs/night-queue/\d{8}-\d{6}-[a-f0-9]{8}"
-PRIVATE = re.compile(rf"{JOB}/(?:source\.mp4|(?:morning|recovered)/(?:index\.html|answers\.json|selection\.html|selection\.json|highlights\.mp4|extended\.mp4))")
+PRIVATE = re.compile(rf"{JOB}/(?:source\.mp4|(?:morning|recovered)/(?:index\.html|answers\.json|selection\.html|"
+                     r"tracking\.html|selection\.json|highlights\.mp4|extended\.mp4))")
 WRITES = threading.Lock()
 LABELS = dict(wait="В очереди", source="Получаю запись", pilot="Проверяю фрагмент",
               review="Разбираю игру", gaps="Ищу пропущенные розыгрыши",
@@ -97,6 +98,15 @@ def dashboard():
             elif s.get("selection_error"):
                 text += " · доступна полная проверка, отбор не завершён"
             links += f'<a href="{base}index.html#priority">Открыть разбор</a>'
+            tracked = job/"recovered"/"tracking.html"
+            if not tracked.is_file():
+                tracked = folder/"tracking.html"
+            if tracked.is_file():
+                links += f'<a href="/{tracked.as_posix()}">Сравнить с трекером №51 и №57</a>'
+            elif (job/"tracking-error.json").is_file():
+                text += " · трекер недоступен, исходный разбор сохранён"
+            elif read(path).get("tracking") and "selection" in s:
+                text += " · ожидается сравнение с трекером"
             if s.get("focus_error"):
                 text += " · дополнительный просмотр не завершён"
             if "replay" in s:
@@ -167,10 +177,11 @@ class Handler(RangeRequestHandler):
                 raise ValueError("invalid size")
             raw = self.rfile.read(n).decode()
             if self.path == "/queue":
-                fields = parse_qs(raw,max_num_fields=5)
+                fields = parse_qs(raw,max_num_fields=6)
                 with WRITES:
                     enqueue(fields["url"][0], fields["title"][0], fields["hints"][0],
-                            fields.get("focus") == ["yes"], orange=fields.get("orange") == ["yes"])
+                            fields.get("focus") == ["yes"], orange=fields.get("orange") == ["yes"],
+                            tracking=fields.get("tracking") == ["yes"])
                 self.send_response(303)
                 self.send_header("Location","/")
                 self.end_headers()

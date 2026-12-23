@@ -475,7 +475,7 @@ def main():
     parser.add_argument("--end-line", type=float, nargs=4, help="visible back line for serve setup")
     parser.add_argument("--recover", action="store_true", help="append offline return proposals")
     parser.add_argument("--pair", action="store_true",
-                        help="include --recover and track 51 and 57 jointly")
+                        help="include --recover, track both players and check isolated swaps")
     parser.add_argument("--shoe-model", type=Path, required=True)
     parser.add_argument("--number-model", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)

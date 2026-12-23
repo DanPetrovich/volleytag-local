@@ -203,7 +203,42 @@ def segment(times, groups, rows, prior, images):
     return result
 
 
-def track(data, rows, proposals, images=None):
+def repair_inversions(times, pairs, rows, groups, prior):
+    """Reassign a single outlier using both paths, including a third person's incursion."""
+    result = list(pairs)
+    for i in range(1, len(pairs)-1):
+        trio = pairs[i-1:i+2]
+        if (rows[i]["phase"] == "serve_setup"
+                or rows[i]["reason"] in ("review_exit", "exit", "edge_recovery")
+                or any(not p["person"] or not p["peer"] for p in trio)):
+            continue
+        weight = (times[i]-times[i-1])/(times[i+1]-times[i-1])
+        pool = [position(pairs[i][key]) for key in ("person", "peer")]
+        pool.extend(features(groups[i], prior[i]))
+
+        def choices(key, current):
+            left, right = (position(p[key]) for p in (trio[0], trio[2]))
+            if separation(left, right) > .65:
+                return [(0., current)]
+            expected = position(dict(box=[x+(y-x)*weight for x, y in
+                                          zip(left.row["box"], right.row["box"], strict=True)]))
+            def cost(n):
+                return separation(expected, n) + .25*abs(math.log(n.h/expected.h))
+            before = cost(current)
+            return [(before, current)] + [(cost(n), n) for n in pool
+                                          if cost(n) <= .30 and cost(n)+.18 < before]
+
+        left = choices("person", pool[0])
+        right = choices("peer", pool[1])
+        _, a, b = min(((x+y, u, v) for x, u in left for y, v in right if not same(u, v)),
+                      key=lambda option: option[0])
+        if a is not pool[0] or b is not pool[1]:
+            status = "realigned" if a is not pool[0] else pairs[i]["status"]
+            result[i] = dict(person=a.row, peer=b.row, status=status)
+    return result
+
+
+def track(data, rows, proposals, images=None, *, realign=True):
     """Preserve the previous 51 unless a supported 57 track contests that box."""
     times, groups = data["times"], data["groups"]
     if (not times or not len(times) == len(groups) == len(rows) == len(proposals)
@@ -215,8 +250,11 @@ def track(data, rows, proposals, images=None):
     for i in range(1, len(times)+1):
         if i == len(times) or i in cuts or times[i]-times[i-1] > .5:
             local = (lambda j: images(start+j)) if images else None
-            result.extend(segment(times[start:i], groups[start:i], rows[start:i],
-                                  prior[start:i], local))
+            part = segment(times[start:i], groups[start:i], rows[start:i], prior[start:i], local)
+            if realign:
+                part = repair_inversions(times[start:i], part, rows[start:i],
+                                         groups[start:i], prior[start:i])
+            result.extend(part)
             start = i
     for pair, previous in zip(result, proposals, strict=True):
         if pair["status"] == "keep" and previous["status"] == "review_57":

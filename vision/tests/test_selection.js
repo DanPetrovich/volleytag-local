@@ -76,3 +76,18 @@ test("the player saves one decision, advances, and keeps a stale choice out",asy
   assert.match(dom.error.textContent,/другую вкладку/);
   assert.equal(writes,4);
 });
+
+test("tracking suggestions keep the old answer keys and never extend across a gap", ()=>{
+  const r={...rows[0], reason:"tracked",decision:"keep",
+    tracking:[[1,[100,80,150,210],null],[1.24,null,[300,80,350,240]]]};
+  const group=selection.groups([r,{...rows[1], alternatives:[13]},...rows.slice(2)],{r1:"no"});
+  assert.deepEqual(ids(group.guided),["r1"]);
+  assert.deepEqual(ids(group.alternatives),["r2"]);
+  assert.deepEqual(ids(group.review),["r2"]);
+  assert.deepEqual(ids(group.selected),["r2","r3"]);
+  assert.deepEqual(selection.boxes(r,1.05),[[100,80,150,210],null]);
+  assert.deepEqual(selection.boxes(r,1.25),[null,[300,80,350,240]]);
+  assert.deepEqual(selection.boxes(r,2),[]);
+  assert.deepEqual(selection.boxes(r,.40),[]);
+  assert.deepEqual(selection.boxes(undefined,1),[]);
+});

@@ -54,6 +54,32 @@ class JointTracking(unittest.TestCase):
         best = pair.joint_path(times, frames)
         self.assertAlmostEqual(score(best), max(map(score, itertools.product(*choices))))
 
+    def test_isolated_exchange_and_nearby_third_player(self):
+        first = dict(person=self.target, peer=self.peer, status="keep")
+        data, rows, prior = scene([[self.target, self.peer]]*3, [self.target]*3)
+        for intruder in (self.target, player(290, 42)):
+            swapped = dict(person=self.peer, peer=intruder, status="separated")
+            seq = [first, swapped, first]
+            with patch.object(pair, "segment", return_value=seq):
+                result = pair.track(data, rows, prior)
+                self.assertEqual(result[1], dict(first, status="realigned"))
+                self.assertEqual(pair.track(data, rows, prior, realign=False), seq)
+                rows[1]["phase"] = "serve_setup"
+                self.assertEqual(pair.track(data, rows, prior), seq)
+                rows[1]["phase"] = "unknown"
+            self.assertIs(seq[1], swapped)
+
+    def test_two_sided_repair_never_fills_a_gap_or_crosses_cut(self):
+        a = dict(person=self.target, peer=self.peer, status="keep")
+        bad = dict(person=self.peer, peer=self.target, status="separated")
+        gap = dict(person=None, peer=self.peer, status="uncertain")
+        d, rows, old = scene([[self.target, self.peer]]*3, [self.target]*3)
+        with patch.object(pair, "segment", return_value=[a, gap, a]):
+            self.assertEqual(pair.track(d, rows, old)[1], gap)
+        d["cuts"] = [2]
+        with patch.object(pair, "segment", side_effect=[[a, bad], [a]]):
+            self.assertEqual(pair.track(d, rows, old)[1], bad)
+
     def test_separate_rival_from_player_without_rewriting_prior(self):
         groups = [[self.peer, self.target]]*8
         data, rows, old = scene(groups, [self.peer]*8)

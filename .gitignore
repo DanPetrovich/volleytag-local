@@ -1,5 +1,6 @@
 .venv-vision/
 .venv-night/
+.venv-tracking/
 vision/runs/
 /runs/
 

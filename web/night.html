@@ -30,6 +30,8 @@ button{cursor:pointer;margin:20px 0 10px;font-weight:700}summary{cursor:pointer}
 <label>Форма и сторона<textarea name="hints" rows="5" required maxlength="450">__HINTS__</textarea></label></details>
 <label><input type="checkbox" name="focus" value="yes" checked>Перепроверить на крупных кадрах</label>
 <small>ИИ ещё раз проверит сомнительные розыгрыши без касаний и спорные моменты с возможным участием. Потребуется больше времени и лимита Codex.</small>
+<label><input type="checkbox" name="tracking" value="yes">Сравнить с трекером №51 и №57</label>
+<small>Эксперимент для неподвижной камеры. Codex получит контрольные кадры для определения стороны и спорные эпизоды с рамками. Основная подборка сохранится. Расчёт займёт дополнительное время.</small>
 <button type="submit">Поставить в очередь</button>
 <small>Два просмотра через Codex получат кадры матча и описание игрока. При скачке счёта в одно очко система может ещё дважды проверить короткий отрезок. Сезонный журнал не меняется.</small>
 </form></main></html>
