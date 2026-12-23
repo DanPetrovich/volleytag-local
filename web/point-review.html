@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Чьё очко? · VolleyTag</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--accent:#bcf786;--soft:#aabfbd;--surface:#15282a}
+body{margin:0;background:#091617;color:#f5faf8;font:16px/1.35 system-ui,sans-serif}
+main{width:min(96%,950px);margin:auto;text-align:center;padding:clamp(10px,2.4vh,24px) 6px}
+header,div,nav{display:flex;align-items:center;justify-content:center;gap:8px}
+header{justify-content:space-between;margin:0 0 12px;flex-wrap:wrap}
+b{font-size:clamp(14px,2vw,17px)}
+button,input,video{cursor:pointer;touch-action:manipulation}
+button{color:inherit;background:var(--surface);border:1px solid transparent;border-radius:10px;font:inherit;
+ font-weight:550;min-height:36px;padding:5px 12px}
+button:focus-visible,button:enabled:hover{border-color:var(--accent)}
+button:disabled{opacity:.5;cursor:default}
+nav{gap:5px;flex-wrap:wrap}
+nav button{min-width:34px;min-height:34px;border-radius:50%;font-size:14px;padding:4px;color:var(--soft)}
+nav button[data-done]{color:var(--accent);background:#263e31}
+nav [aria-current=true]{border-color:var(--accent);color:white}
+video{display:block;width:100%;height:min(52vw,calc(100dvh - 304px));min-height:165px;object-fit:contain;
+ background:#030809;border-radius:12px}
+#controls{margin-top:7px;gap:4px}
+#controls button{font-size:14px;background:none;padding:4px 9px}
+#play{min-width:70px}#slow[aria-pressed=true]{color:var(--accent)}
+input{min-width:35px;flex:1;accent-color:var(--accent)}
+h1{font-size:clamp(21px,3vw,27px);margin:clamp(8px,2vh,20px) 0 14px;letter-spacing:-.4px}
+#answers{max-width:640px;margin:auto}
+#answers button{font-size:clamp(14px,2vw,18px);flex:1;padding:13px 4px;min-height:50px}
+[data-value=yes]{background:var(--accent);color:#152414}
+[data-value=no]{background:#e2eeee;color:#162727}
+[data-value=unclear]{border-color:#385154}
+#answers [aria-pressed=true]{outline:2px solid white;outline-offset:3px}
+p{margin:12px 0;color:var(--soft);font-size:14px}
+#status[data-error]{color:#ffcb98}
+#done{margin:19vh auto 0}
+#done h1{color:var(--accent)}
+[hidden]{display:none!important}
+@media(max-width:620px){
+ main{width:98%;padding-top:12px}
+ header{justify-content:center;flex-direction:column}
+ #controls button{padding:4px 5px;font-size:13px}#play{min-width:56px}
+ #answers{gap:6px}#answers button{padding:12px 2px}
+ #controls{flex-wrap:wrap}input{flex-basis:100%;order:-1}
+}
+</style>
+<main>
+<header><b id="where">Загрузка…</b><nav id="steps" aria-label="Выбери момент, чтобы изменить ответ"></nav></header>
+<section id="card" hidden>
+<video id="video" playsinline muted preload="auto" aria-label="Повтор розыгрыша"></video>
+<div id="controls">
+<button id="play">Пуск</button><button id="restart">↻ Повтор</button>
+<button id="minus" aria-label="Назад на 3 секунды">−3 с</button>
+<input type="range" id="bar" min="0" max="1" step="any" value="0" aria-label="Перемотка в розыгрыше">
+<button id="plus" aria-label="Вперёд на 3 секунды">+3 с</button>
+<button id="slow" aria-pressed="false" aria-label="Замедлить вдвое">×0,5</button>
+</div>
+<h1>Это твоё очко?</h1>
+<div id="answers">
+<button data-value="yes">Да, моё</button>
+<button data-value="no">Нет, не моё</button>
+<button data-value="unclear">Не уверен</button>
+</div>
+</section>
+<section id="done" hidden>
+<h1>Готово! Все ответы сохранены.</h1>
+<p>Можешь закрыть вкладку. Чтобы исправить ответ, нажми номер момента вверху.</p>
+</section>
+<p id="status" role="status" aria-live="polite"></p>
+<button id="retry" hidden>Обновить</button>
+</main>
+<script type="application/json" id="queue">__QUEUE__</script>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const {batch,items}=JSON.parse($("queue").textContent);
+const video=$("video"),bar=$("bar"),choices=[...$("answers").children];
+const labels={yes:"Да, моё",no:"Нет, не моё",unclear:"Не уверен"};
+const path=decodeURIComponent(new URL("point-answers.json",location.href).pathname.slice(1));
+let index=-1,state,saving=false,ready=false,slow=false,from,end,mark,blocked=false;
+const steps=items.map((item,i)=>{
+  const button=document.createElement("button");
+  button.textContent=i+1;
+  button.onclick=()=>show(i);
+  $("steps").append(button);
+  return button;
+});
+function status(text,error=false){
+  $("status").textContent=text;
+  $("status").toggleAttribute("data-error",error);
+  $("retry").hidden=!error;
+}
+function buttons(){
+  steps.forEach((b,i)=>{
+    const value=state.answers[items[i].key];
+    b.disabled=saving||blocked;
+    b.setAttribute("aria-current",String(i===index));
+    b.toggleAttribute("data-done",!!value);
+    b.title="Момент "+(i+1)+(value?" · "+labels[value]:"");
+  });
+  for(const b of choices){
+    b.disabled=!ready||saving||blocked;
+    b.setAttribute("aria-pressed",String(index>=0&&state.answers[items[index].key]===b.dataset.value));
+  }
+}
+function next(){
+  return items.findIndex(x=>!Object.hasOwn(state.answers,x.key));
+}
+function play(){
+  video.play().catch(()=>{});
+}
+function seek(time){
+  if(ready)video.currentTime=Math.max(from,Math.min(time,end-.04));
+}
+function repeat(){
+  if(!ready)return;
+  seek(mark);play();
+}
+function show(i,notice=""){
+  video.pause();
+  index=i;ready=false;
+  $("done").hidden=i!==-1;
+  $("card").hidden=i===-1;
+  buttons();
+  if(i===-1){
+    $("where").textContent="Личные очки";
+    status("");return;
+  }
+  const item=items[i],answer=state.answers[item.key];
+  $("where").textContent=item.game+" · №"+item.rally.slice(1);
+  status(answer?"Твой ответ «"+labels[answer]+"». Можешь выбрать другой.":
+    notice||"Нажми один из трёх ответов. Он сохранится автоматически.");
+  from=Math.max(0,item.start-2);
+  mark=Math.max(from,item.focus-2.6);
+  end=item.end+1.6;
+  bar.min=from;bar.max=end;bar.value=mark;
+  function start(){
+    if(index!==i||!video.readyState)return;
+    end=Math.min(end,video.duration);
+    if(end<=mark){status("Не удалось найти этот момент в записи.",true);return}
+    bar.max=end;
+    video.playbackRate=slow ? 0.5 : 1;
+    video.currentTime=mark;
+    play();
+  }
+  video.onloadedmetadata=start;
+  if(video.getAttribute("src")!==item.video||video.error){
+    video.src=item.video;video.load();
+  }else start();
+}
+video.onseeked=()=>{
+  if(index<0||ready||video.readyState<2)return;
+  ready=true;buttons();
+};
+video.oncanplay=video.onseeked;
+video.onerror=()=>{ready=false;buttons();status("Не удалось загрузить видео.",true)};
+video.ontimeupdate=()=>{
+  if(!ready)return;
+  bar.value=video.currentTime;
+  if(video.currentTime>=end&&!video.paused)video.pause();
+};
+video.onplay=()=>{$("play").textContent="Пауза"};
+video.onpause=()=>{$("play").textContent="Пуск"};
+video.onclick=$("play").onclick=()=>{
+  if(!ready)return;
+  if(!video.paused)video.pause();
+  else if(video.currentTime>=end-.05)repeat();
+  else play();
+};
+$("restart").onclick=repeat;
+$("minus").onclick=()=>seek(video.currentTime-3);
+$("plus").onclick=()=>seek(video.currentTime+3);
+bar.oninput=()=>seek(+bar.value);
+$("slow").onclick=()=>{
+  slow=!slow;video.playbackRate=slow ? 0.5 : 1;
+  $("slow").setAttribute("aria-pressed",String(slow));
+  $("slow").textContent=slow?"×1":"×0,5";
+  $("slow").setAttribute("aria-label",slow?"Обычная скорость":"Замедлить вдвое");
+};
+document.onkeydown=e=>{
+  if(index<0||e.altKey||e.ctrlKey||e.metaKey||e.target===bar)return;
+  if(e.code==="Space"&&e.target.tagName!=="BUTTON")$("play").click();
+  else if(["ArrowLeft","ArrowRight"].includes(e.key))seek(video.currentTime+(e.key==="ArrowLeft"?-1:1)*(e.shiftKey?5:3));
+  else return;
+  e.preventDefault();
+};
+async function readState(){
+  const response=await fetch("point-answers.json",{cache:"no-store"});
+  if(!response.ok)throw Error();
+  const data=await response.json();
+  if(data.batch!==batch||!Number.isSafeInteger(data.revision)||data.revision<0||
+     !data.answers||Array.isArray(data.answers)||typeof data.answers!=="object"||
+     Object.entries(data.answers).some(([k,v])=>!items.some(x=>x.key===k)||!Object.hasOwn(labels,v)))throw Error();
+  return data;
+}
+async function storeChoice(key,value){
+  const current=await readState();
+  if(current.answers[key]!==state.answers[key])return null;
+  const answers={...current.answers,[key]:value};
+  const revision=current.revision+1;
+  const response=await fetch("/api/save-dataset-audit",{
+    method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({auditPath:path,batch,answers,revision})
+  });
+  if(!response.ok||!(await response.json()).ok)throw Error();
+  const saved=await readState();
+  if(saved.revision!==revision||Object.keys(saved.answers).length!==Object.keys(answers).length||
+     Object.keys(answers).some(k=>answers[k]!==saved.answers[k]))throw Error();
+  return saved;
+}
+async function answer(value){
+  if(index<0||!ready||saving||blocked)return;
+  const key=items[index].key;
+  saving=true;video.pause();buttons();status("Сохраняю…");
+  try{
+    const saved=await navigator.locks.request(path,()=>storeChoice(key,value));
+    if(!saved){
+      blocked=true;
+      status("Ответ изменился в другой вкладке. Обнови страницу.",true);
+      return;
+    }
+    state=saved;
+    show(next(),"Ответ сохранён. Теперь оцени этот момент.");
+  }catch{
+    blocked=true;
+    status("Не удалось подтвердить сохранение. Обнови страницу и проверь ответ.",true);
+  }finally{saving=false;buttons()}
+}
+for(const button of choices)button.onclick=e=>{if(e.detail<2)answer(button.dataset.value)};
+$("retry").onclick=()=>location.reload();
+async function init(){
+  try{
+    if(!navigator.locks||!path.startsWith("vision/runs/"))throw Error();
+    state=await readState();
+    show(next());
+  }catch{
+    $("where").textContent="Личные очки";
+    status("Не удалось загрузить ответы. Открой ссылку через локальный сервер.",true);
+  }
+}
+init();
+</script>
+</html>

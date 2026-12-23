@@ -12,6 +12,7 @@ from urllib.parse import quote
 from paired_review import (POINTS, RESULTS, WEB, align, encode, grade, merged,
                            number, read, save_once, snapshot)
 from personal_rallies import local
+from point_review import build_points
 
 LAG = 1.68  # Legacy journal timestamps follow the play (same convention as paired_review).
 CONTINUED = {"defended", "covered", "positive"}
@@ -214,6 +215,8 @@ def build(games, dest):
     template = (WEB/"action-audit.html").read_text(encoding="utf-8")
     page = template.replace("__SCOUTING__", (WEB/"scouting.js").read_text(encoding="utf-8"))
     data = encode(games)
+    if build_points(games, dest):
+        page = page.replace("<!--point-review-->", '<a href="points.html">Проверить очки</a>')
     save_once(dest/"report.json", data)
     save_once(dest/"index.html", page.replace("__GAMES__", data))
     return dest/"index.html"

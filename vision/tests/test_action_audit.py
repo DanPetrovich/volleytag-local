@@ -115,7 +115,11 @@ class TestActionAudit(unittest.TestCase):
     def test_safe_report_and_no_overwrite(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(audit, "local"):
             dest = Path(tmp)/"report"
-            page = audit.build([{"title": "</script><bad>"}], dest)
+            rows = audit.predict([row()])
+            game = audit.evaluate(dict(title="</script><bad>", rows=rows, paired=True),
+                                  {"log": audit.attach(rows, [])})
+            page = audit.build([game], dest)
+            self.assertFalse((dest/"points.html").exists())
             self.assertNotIn("</script><bad>", page.read_text(encoding="utf-8"))
             with self.assertRaises(FileExistsError):
                 audit.build([], dest)
