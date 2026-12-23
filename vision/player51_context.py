@@ -394,9 +394,10 @@ def classify(times, groups, trace, cuts, size, people=None):
 FIELDS = ["context_visibility", "context_phase", "context_reason",
           *("context_"+field for field in COORDS)]
 RETURN_FIELDS = ["return_status", *("return_"+field for field in COORDS)]
+PAIR_FIELDS = ["pair_status", *(f"pair{number}_{field}" for number in (51, 57) for field in COORDS)]
 
 
-def annotate(video, cache, source, output, side, net, end, models, *, recover=False):
+def annotate(video, cache, source, output, side, net, end, models, *, recover=False, pair=False):
     if output.exists():
         raise FileExistsError(output)
     if side not in ("near", "far"):
@@ -409,7 +410,8 @@ def annotate(video, cache, source, output, side, net, end, models, *, recover=Fa
         rows = list(reader)
         fields = reader.fieldnames or []
     required = ["time_s", "flow_motion", *("flow_"+name for name in COORDS)]
-    if not rows or not set(required).issubset(fields) or set(FIELDS+RETURN_FIELDS).intersection(fields):
+    if (not rows or not set(required).issubset(fields)
+            or set(FIELDS+RETURN_FIELDS+PAIR_FIELDS).intersection(fields)):
         raise ValueError("expected a fresh player51_flow CSV")
     if len(set(fields)) != len(fields) or any(None in r or None in r.values() for r in rows):
         raise ValueError("malformed CSV")
@@ -426,7 +428,15 @@ def annotate(video, cache, source, output, side, net, end, models, *, recover=Fa
     data["cuts"].extend(i for i, row in enumerate(rows)
                         if i and path[i-1] and row["flow_motion"] == "start")
     results = classify(**data)
-    if recover:
+    pairs = [None]*len(rows)
+    if pair:
+        import player51_pair
+        import player51_return
+
+        with player51_return.video_frames(video, data) as frame:
+            proposals = player51_return.recover(data, results, frame)
+            pairs = player51_pair.track(data, results, proposals, frame)
+    elif recover:
         from player51_return import recover_video
 
         proposals = recover_video(video, data, results)
@@ -435,14 +445,21 @@ def annotate(video, cache, source, output, side, net, end, models, *, recover=Fa
     output.parent.mkdir(parents=True, exist_ok=True)
     with output.open("x", encoding="utf-8", newline="") as handle:
         writer = csv.writer(handle)
-        writer.writerow(fields+FIELDS+(RETURN_FIELDS if recover else []))
-        for row, res, proposal in zip(rows, results, proposals, strict=True):
+        writer.writerow(fields+FIELDS+(RETURN_FIELDS if recover or pair else [])
+                        +(PAIR_FIELDS if pair else []))
+        for row, res, proposal, joint in zip(rows, results, proposals, pairs, strict=True):
             box = res["person"]["box"] if res["person"] else [""]*4
             values = [*row.values(), res["visibility"], res["phase"], res["reason"], *box]
             if proposal:
                 new_box = proposal["person"]["box"] if proposal["person"] else [""]*4
                 values.extend([proposal["status"], *new_box])
+            if joint:
+                values.append(joint["status"])
+                for player in ("person", "peer"):
+                    values.extend(joint[player]["box"] if joint[player] else [""]*4)
             writer.writerow(values)
+    if pair:
+        return Counter(joint["status"] for joint in pairs)
     if recover:
         return Counter(proposal["status"] for proposal in proposals)
     return Counter(res["reason"] for res in results)
@@ -457,6 +474,8 @@ def main():
     parser.add_argument("--net-floor", type=float, nargs=4, required=True)
     parser.add_argument("--end-line", type=float, nargs=4, help="visible back line for serve setup")
     parser.add_argument("--recover", action="store_true", help="append offline return proposals")
+    parser.add_argument("--pair", action="store_true",
+                        help="include --recover and track 51 and 57 jointly")
     parser.add_argument("--shoe-model", type=Path, required=True)
     parser.add_argument("--number-model", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
@@ -464,7 +483,7 @@ def main():
     models = load_models(args.shoe_model, args.number_model)
     cache = json.loads(args.cache.read_text(encoding="utf-8"))
     print(dict(annotate(args.video, cache, args.csv, args.output, args.side,
-                        args.net_floor, args.end_line, models, recover=args.recover)))
+                        args.net_floor, args.end_line, models, recover=args.recover, pair=args.pair)))
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
 """Offline player 51 re-identification after a sustained loss of visual evidence."""
 
 import math
+from contextlib import contextmanager
 from functools import lru_cache
 
 from player51_context import blocked, shift
@@ -183,8 +184,9 @@ def recover(data, rows, frame=None):
     return out
 
 
-def recover_video(video, data, rows):
-    """Decode only contested positions for which no nearby box was found."""
+@contextmanager
+def video_frames(video, data):
+    """Share a small cache of contested frames between offline passes."""
     import cv2
 
     cap = cv2.VideoCapture(str(video))
@@ -203,6 +205,11 @@ def recover_video(video, data, rows):
                 raise ValueError("cannot decode return window")
             return cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
 
-        return recover(data, rows, frame)
+        yield frame
     finally:
         cap.release()
+
+
+def recover_video(video, data, rows):
+    with video_frames(video, data) as frame:
+        return recover(data, rows, frame)
