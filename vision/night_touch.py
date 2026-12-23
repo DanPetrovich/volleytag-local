@@ -236,9 +236,11 @@ def main():
     with (job/"touch.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         folder = job/("recovered" if (job/"recovered/selection.html").is_file() else "morning")
-        hints = read(job/"job.json").get("hints") or DEFAULT
+        hints = read(job/"job.json").get("hints", DEFAULT)
         if args.replay_profile:
-            print(encode(dict(votes=replay_votes(folder, read(args.replay_profile), hints))))
+            # Mirror night_tracking.main, which used DEFAULT for empty archive hints.
+            votes = replay_votes(folder, read(args.replay_profile), hints or DEFAULT)
+            print(encode(dict(votes=votes)))
         else:
             print(encode(run(folder, hints, cached_only=args.cached_only)))
 

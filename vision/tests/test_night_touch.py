@@ -123,6 +123,24 @@ class TouchOnly(unittest.TestCase):
                 self.assertEqual(model.call_count, 2)
                 self.assertEqual(frames.call_count, 2)
 
+    def test_empty_archive_description_matches_each_original_prompt(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            job = Path(tmp).resolve()/"20261201-000000-00000000"
+            job.mkdir()
+            worker.atomic(job/"job.json", dict(hints=""))
+            profile = job/"profile.json"
+            worker.atomic(profile, {})
+            args = ["night_touch.py", job.name, "--cached-only"]
+            with (patch.object(worker, "QUEUE", job.parent), patch("os.umask"),
+                  patch("builtins.print"), patch.object(sys, "argv", args),
+                  patch.object(touch, "run", return_value={}) as run,
+                  patch.object(touch, "replay_votes", return_value=[]) as replay):
+                touch.main()
+                run.assert_called_once_with(job/"morning", "", cached_only=True)
+                args.extend(["--replay-profile", str(profile)])
+                touch.main()
+                replay.assert_called_once_with(job/"morning", {}, worker.DEFAULT)
+
     def test_publish_separate_page_without_touching_originals(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)
