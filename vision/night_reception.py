@@ -5,7 +5,9 @@ import os
 from pathlib import Path
 from urllib.parse import quote
 
+import receiver_pose
 from contact_evidence import atomic_json
+from first_receiver import attribute
 from night_contact import save_report, source_data, tracker_cache
 from night_sweep import Source
 from night_tracking import load_track, signature
@@ -40,7 +42,34 @@ def schedule(rows):
         previous = row
 
 
-def scan(reader, rows, tracks, cache, video_hash, *, cached_only=False):
+class ArmCache:
+    """Load pose weights only on a cache miss, independently of the ball observations."""
+
+    def __init__(self, reader, cache, cached_only):
+        self.reader, self.cache, self.cached_only = reader, cache, cached_only
+        self.model = None
+        self.version = signature([digest(Path(receiver_pose.__file__)), digest(receiver_pose.WEIGHTS)])
+        self.rules = signature([self.version, digest(Path(__file__).with_name("first_receiver.py"))])
+
+    def window(self, key, hit, track):
+        token = signature([key, self.version, hit])
+        path = self.cache/("arms-"+token+".json")
+        if not path.exists():
+            if self.cached_only:
+                raise ValueError("missing receiver poses")
+            if self.model is None:
+                self.model = receiver_pose.load_pose()
+            reader = self.reader
+            poses = receiver_pose.observe_arms(reader.capture, reader.fps, reader.offset, hit, track, self.model)
+            atomic_json(path, dict(poses=poses, lock=signature([token, poses])))
+        packet = read(path)
+        poses = packet["poses"]
+        if packet["lock"] != signature([token, poses]):
+            raise ValueError("invalid receiver poses")
+        return poses
+
+
+def scan(reader, rows, tracks, cache, video_hash, *, cached_only=False, first_receiver=False):
     """The detector sees only video, tracks, rally boundaries and score changes."""
     if not rows or set(tracks) != {r["id"] for r in rows}:
         raise ValueError("incomplete tracks")
@@ -49,6 +78,7 @@ def scan(reader, rows, tracks, cache, video_hash, *, cached_only=False):
     if not cached_only:
         cache.mkdir(parents=True, exist_ok=True)
     model, results = None, []
+    arms = ArmCache(reader, cache, cached_only) if first_receiver else None
     fps, offset = reader.fps, reader.offset
     for row, server in schedule(rows):
         track = tracks[row["id"]]
@@ -68,8 +98,12 @@ def scan(reader, rows, tracks, cache, video_hash, *, cached_only=False):
             if not samples or packet["lock"] != signature([key, samples]):
                 raise ValueError("invalid reception cache")
             hit = propose(samples, track, offset, row, server)
+            if arms and hit:
+                poses = arms.window(key, hit, track)
+                hit["attribution"] = attribute(samples, poses, track, offset, hit)
         results.append(dict(row, server=server, proposal=hit))
-    return dict(code=code, rows=results, fps=fps, offset=offset)
+    metadata = dict(receiver_rules=arms.rules) if arms else {}
+    return dict(code=code, rows=results, fps=fps, offset=offset, **metadata)
 
 
 def additions(rows, views):
@@ -80,10 +114,19 @@ def additions(rows, views):
             not any(e["action"] == "reception" for view in views[r["id"]] for e in view)]
 
 
-def cards(report, title, prefix=""):
+def queues(result, views):
+    """Partition only newly suggested replays. Preserve every marker and all original actions."""
+    items = additions(result["rows"], views)
+    if "receiver_rules" not in result:
+        return dict(items=items)
+    return dict(items=[x for x in items if not x["attribution"]["reserve"]],
+                reserve=[x for x in items if x["attribution"]["reserve"]])
+
+
+def cards(report, title, prefix="", *, queue="items"):
     by_id = {r["id"]: r for r in report["rows"]}
     items = []
-    for item in report["items"]:
+    for item in report[queue]:
         key = item["rally"]
         row = by_id[key]
         items.append(dict(key=prefix+key, rally=key, set=row["set"], game=title, action="reception",
@@ -92,20 +135,20 @@ def cards(report, title, prefix=""):
     return items
 
 
-def run(folder, *, tracker=None, cached_only=False):
+def run(folder, *, tracker=None, cached_only=False, first_receiver=False):
     src, video, video_hash, views = source_data(folder, False)
     cache = tracker_cache(folder, tracker)
     tracks = {r["id"]: load_track(cache, r) for r in src["rows"]}
     reader = Source(video)
     try:
         result = scan(reader, src["rows"], tracks, folder/"serve-cache", video_hash,
-                      cached_only=cached_only)
+                      cached_only=cached_only, first_receiver=first_receiver)
     finally:
         reader.capture.release()
     if (src, video, video_hash, views) != source_data(folder, False):
         raise ValueError("inputs changed during scan")
     report = dict(result, schema=1, video="/"+quote(video.as_posix()), video_sha256=video_hash,
-                  selection=src["lock"], tracker=cache.name, items=additions(result["rows"], views))
+                  selection=src["lock"], tracker=cache.name, **queues(result, views))
     path = folder/("receptions-"+signature(report)+".json")
     save_report(path, encode(report)+"\n")
     return path, report
@@ -116,16 +159,26 @@ def main():
     parser.add_argument("folder", type=Path)
     parser.add_argument("--tracker")
     parser.add_argument("--cached-only", action="store_true")
+    parser.add_argument("--first-receiver", action="store_true",
+                        help="compare forearms and keep unlikely personal receptions in a separate reserve")
     parser.add_argument("--review", type=Path, help="new directory for optional replays")
     args = parser.parse_args()
     os.umask(0o077)
-    path, report = run(args.folder, tracker=args.tracker, cached_only=args.cached_only)
+    path, report = run(args.folder, tracker=args.tracker, cached_only=args.cached_only,
+                       first_receiver=args.first_receiver)
     print(path)
     print(len(report["rows"]), "rallies,", len(report["items"]), "additional replays")
-    if args.review and report["items"]:
+    if args.first_receiver:
+        print(len(report["reserve"]), "additional replays in reserve")
+    if args.review and (report["items"] or report.get("reserve")):
         local(args.review)
         args.review.mkdir(parents=True, exist_ok=False)
-        print(build_queue(cards(report, "Приём подачи"), args.review, reception=True))
+        if report["items"]:
+            print(build_queue(cards(report, "Приём подачи"), args.review, reception=True))
+        if report.get("reserve"):
+            reserve = args.review/"reserve"
+            reserve.mkdir()
+            print(build_queue(cards(report, "Приём подачи", queue="reserve"), reserve, reception=True))
 
 
 if __name__ == "__main__":
