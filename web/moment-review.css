@@ -1,0 +1,98 @@
+* { box-sizing: border-box }
+:root {
+  color-scheme: dark;
+  --lime: #c1f87a;
+  --gold: #ffcd67;
+  --muted: #a7b5c3;
+  --edge: #2e3b4a;
+  font: 15px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  background: #0a1018;
+  color: #f3f6fa;
+  accent-color: var(--lime);
+}
+body { margin: 0 auto; padding: 0 2vw 24px; max-width: 1610px }
+header, header > div, .bar, .controls, label, .choice, .modes {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+header, .bar { justify-content: space-between }
+header { padding: 20px 0 }
+.brand { color: var(--lime); font-size: 21px; font-weight: 850; letter-spacing: -.8px }
+h1, h2 { font-size: 17px; margin: 0 }
+h1 { margin-left: 8px; padding-left: 18px; border-left: 1px solid var(--edge) }
+progress { width: 14vw; height: 7px; border: 0 }
+progress::-webkit-progress-bar { background: var(--edge); border-radius: 6px }
+progress::-webkit-progress-value { background: var(--lime); border-radius: 6px }
+main { display: grid; grid-template-columns: minmax(0, 1fr) clamp(298px, 24vw, 360px); gap: 16px }
+[hidden] { display: none !important }
+section, aside { background: #111b27; border: 1px solid #223041; border-radius: 16px; padding: 14px }
+aside { padding: 14px 20px }
+button, select, kbd {
+  font: inherit;
+  font-size: 14px;
+  font-weight: 550;
+  background: #1d2b3b;
+  color: inherit;
+  padding: 8px 11px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  cursor: pointer;
+}
+button:hover:enabled, select:hover { background: #2c4054 }
+button:focus-visible, select:focus-visible { outline: 2px solid white }
+button:disabled, input:disabled { opacity: .48; cursor: default }
+.modes { gap: 2px; padding: 3px; background: #0a1018; border-radius: 10px }
+.modes button { background: transparent; padding: 6px 10px; color: var(--muted) }
+.modes [aria-pressed=true] { background: #28374a; color: white }
+#screen { position: relative; margin-top: 12px; aspect-ratio: 16 / 9; background: #080e15 }
+video { display: block; width: 100%; height: 100%; position: absolute; cursor: pointer }
+#loading { position: absolute; inset: 45% 0 auto; text-align: center; color: var(--muted) }
+#time {
+  position: absolute; top: 8px; left: 8px; padding: 4px 8px; border-radius: 6px;
+  background: #060c15d9; font-variant-numeric: tabular-nums; pointer-events: none;
+}
+.track { position: relative; margin: 8px 7px; height: 22px }
+#scrub { position: absolute; inset: 0 -7px; width: calc(100% + 14px); margin: 0; cursor: pointer }
+#tick { position: absolute; height: 100%; width: 3px; background: var(--gold); pointer-events: none }
+.controls { flex-wrap: wrap; gap: 6px }
+#play { min-width: 69px; background: var(--lime); color: #0a1018 }
+#mark, #stamp { color: var(--gold) }
+label { gap: 6px; cursor: pointer; font-size: 14px; color: var(--muted) }
+input[type=checkbox] { width: 16px; height: 16px; margin: 0 }
+.controls label { margin-left: auto }
+#stamp { margin-top: clamp(14px, 3vh, 30px); font-weight: 600; font-variant-numeric: tabular-nums }
+aside h2 { font-size: clamp(22px, 2vw, 29px); line-height: 1.15; margin: 12px 0; letter-spacing: -.5px }
+p { color: var(--muted); margin: 0 0 18px }
+.choice { width: 100%; padding: 12px 14px; font-size: 17px; gap: 14px; margin-bottom: 9px }
+[data-choice=no] { --ink: #ffaba2; --fill: #482931 }
+[data-choice=yes] { --ink: var(--lime); --fill: #243f2c }
+[data-choice=unclear] { --ink: var(--gold); --fill: #47391f }
+kbd { border: 1px solid currentColor; padding: 2px 8px; color: var(--ink); background: transparent }
+.choice[aria-pressed=true], nav button[data-choice] { color: var(--ink); background: var(--fill) }
+.choice[aria-pressed=true] { border-color: var(--ink) }
+.feedback { min-height: 40px; margin: 0 0 10px; font-size: 14px; color: var(--lime) }
+#clear { padding: 6px; font-size: 13px; color: white }
+.queue { grid-column: 1 / -1 }
+.queue h2 { font-size: 15px }
+.queue p { font-size: 14px; margin: 12px 0 0 }
+nav { display: grid; grid-template-columns: repeat(auto-fit, minmax(42px, 1fr)); gap: 6px; margin-top: 12px }
+nav button { padding: 7px 0; font-variant-numeric: tabular-nums }
+nav [aria-current=true] { outline: 2px solid white; outline-offset: 1px }
+#error { padding: 12px; background: #482931; border-radius: 10px; color: #fff }
+@media (max-width: 970px) {
+  main { gap: 8px }
+  section, aside { padding: 10px }
+  .bar, header { flex-wrap: wrap }
+  .controls label { margin: 0 }
+}
+@media (max-width: 805px) {
+  main { display: flex; flex-direction: column }
+  header { padding: 10px 0 }
+  h1, h2 { font-size: 15px }
+  #stamp, aside h2, p { margin: 8px 0 }
+  aside br { display: none }
+  button, .modes button, select { font-size: 13px; padding: 6px 8px }
+  .choice { padding: 8px 12px }
+  progress { display: none }
+}

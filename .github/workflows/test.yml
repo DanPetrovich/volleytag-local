@@ -19,7 +19,7 @@ jobs:
         with:
           node-version: "22"
       - name: Compile Python sources
-        run: python -m compileall -q range_server.py night_server.py vision
+        run: python -m compileall -q range_server.py night_server.py moment_server.py vision
       - name: Run temporal route regression tests
         run: python -m unittest discover -s vision/tests -p 'test_*.py' -v
       - name: Run evaluation schema checks
@@ -39,4 +39,4 @@ jobs:
       - name: Check rally replay and scoring
         run: |
           node --check web/rally-replay.js
-          node --test vision/tests/test_replay_data.js vision/tests/test_paired_review.js vision/tests/test_selection.js
+          node --test vision/tests/test_replay_data.js vision/tests/test_paired_review.js vision/tests/test_selection.js vision/tests/test_moment_review.js

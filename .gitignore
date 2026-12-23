@@ -45,6 +45,8 @@ vision/kaggle/**/candidates.json.gz
 vision/kaggle/**/output/
 
 # Match video and user exports
+moment-answers.json
+uncertain-index.json
 *.mp4
 *.mov
 *.mkv

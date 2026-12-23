@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Спорные касания · VolleyTag</title>
+  <link rel="stylesheet" href="/moment-review.css">
+  <script defer src="/moment-review.js"></script>
+</head>
+<body>
+  <header>
+    <div><span class="brand">VolleyTag</span><h1>Спорные касания</h1></div>
+    <div class="progress"><b id="count">Загрузка…</b><progress id="progress" value="0" max="1"></progress></div>
+  </header>
+  <p id="error" role="alert" hidden></p>
+  <main hidden>
+    <section>
+      <div class="bar">
+        <h2 id="rally"></h2>
+        <div class="modes">
+          <button id="reel">С увеличением</button>
+          <button id="source">Исходник ±3 с</button>
+        </div>
+      </div>
+      <div id="screen">
+        <video playsinline muted preload="auto" disablepictureinpicture></video>
+        <span id="time" hidden></span>
+        <span id="loading">Загружаю фрагмент…</span>
+      </div>
+      <div class="track">
+        <input type="range" min="0" step="1" value="0" id="scrub" aria-label="Кадр фрагмента">
+        <i id="tick"></i>
+      </div>
+      <div class="controls">
+        <button id="play" title="Пробел">Пуск</button>
+        <button id="again" title="С начала фрагмента (R)">↻ Сначала</button>
+        <button id="mark" title="Стоп-кадр предполагаемого касания (M)">К отметке</button>
+        <button id="back" title="Кадр назад в исходнике (запятая)">−1 кадр</button>
+        <button id="forward" title="Кадр вперёд в исходнике (точка)">+1 кадр</button>
+        <select id="speed" aria-label="Скорость">
+          <option value="0.25">¼×</option><option value="0.5">½×</option>
+          <option value="1" selected>1×</option>
+        </select>
+        <label><input id="loop" type="checkbox" checked> По кругу</label>
+      </div>
+    </section>
+    <aside>
+      <div class="bar">
+        <button id="prev" aria-label="Предыдущий момент">←</button>
+        <strong id="number"></strong>
+        <button id="next" aria-label="Следующий момент">→</button>
+      </div>
+      <div id="stamp"></div>
+      <h2>Ты коснулся мяча<br> в этот момент?</h2>
+      <p>Оцени только жёлтую отметку. Если ты коснулся в другое время, здесь выбирай «Нет».</p>
+      <button class="choice" data-choice="no"><kbd>1</kbd>Нет, не касался</button>
+      <button class="choice" data-choice="yes"><kbd>2</kbd>Да, касался</button>
+      <button class="choice" data-choice="unclear"><kbd>3</kbd>Не видно</button>
+      <div class="bar feedback">
+        <span role="status" id="status"></span>
+        <button id="clear" hidden>Снять ответ</button>
+      </div>
+      <label><input id="auto" type="checkbox" checked> После ответа к следующему</label>
+    </aside>
+    <section class="queue">
+      <div class="bar"><h2 id="summary"></h2><button id="skip">К первому без ответа</button></div>
+      <nav aria-label="Моменты по порядку"></nav>
+      <p>Чтобы исправить ответ, выбери номер и нажми другую кнопку. Ответы сохраняются на этом компьютере.</p>
+    </section>
+  </main>
+</body>
+</html>
