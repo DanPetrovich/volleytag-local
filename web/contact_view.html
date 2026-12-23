@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VolleyTag · Время касаний</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--bg:#081719;--fg:#f0f9f7;--faint:#a5bcc0;--mint:#c3fb73;--line:#294246;--cyan:#6fdfdc;--amber:#ffd089}
+body{margin:auto;max-width:1390px;padding:18px 3%;background:var(--bg);color:var(--fg);font:15px/1.4 system-ui,sans-serif}
+header,nav,.bar,.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+header{justify-content:space-between;margin-bottom:12px}
+h1,h2,p{margin:0}h1{font-size:21px;letter-spacing:-.4px}h2{font-size:18px}
+small,p,#summary{color:var(--faint)}small{font-size:13px}p{font-size:14px}
+mark{background:var(--mint);color:var(--bg);padding:3px 8px;border-radius:6px;margin-right:6px}
+button{color:inherit;background:#13292d;border:1px solid var(--line);border-radius:8px;
+  padding:8px 12px;cursor:pointer;font:inherit;font-weight:550;font-size:14px}
+button:hover,button:focus-visible{border-color:var(--mint)}
+button[aria-pressed=true],#play{background:var(--mint);color:var(--bg)}
+main{display:grid;grid-template-columns:minmax(0,1fr) 306px;gap:23px;margin-top:16px}
+aside{min-width:0}article{min-width:0}
+.bar{margin-bottom:10px;justify-content:space-between}
+video{width:100%;height:min(45vh,43vw);object-fit:contain;display:block;background:#02090a;border-radius:10px}
+.row{margin:9px 0}
+#clock{font-variant-numeric:tabular-nums;margin-left:auto;color:var(--cyan)}
+#marks,#strip{display:flex;gap:6px;margin:9px 0}
+#marks button,#strip button{flex:1;min-width:0;font-variant-numeric:tabular-nums}
+#marks button{padding:5px 3px;color:var(--faint);font-weight:500}
+#marks b{display:block;color:var(--fg);font-size:16px}
+#marks button.chosen{border-color:var(--mint)}
+#marks button.chosen b{color:var(--mint)}
+#strip button{padding:0 0 3px;overflow:hidden;font-size:12px;color:var(--faint)}
+#strip img{width:100%;max-height:17vh;object-fit:cover;display:block;margin-bottom:3px}
+#strip button.chosen{border-color:var(--mint);color:var(--mint)}
+#list{max-height:74vh;overflow-y:auto;scrollbar-color:#466166 var(--bg)}
+#list button{display:block;text-align:left;width:100%;padding:10px 12px;background:transparent;
+  font-size:15px;border-color:transparent;border-bottom-color:var(--line);border-radius:0}
+#list button.chosen{background:#183438;border-radius:7px;box-shadow:inset 3px 0 var(--mint)}
+#list small{display:block;margin-top:3px;font-weight:400}
+#list span{float:right;font-weight:500;font-size:13px}
+.yes{color:var(--cyan)}.warn{color:var(--amber)}
+#finding{padding:10px 0 13px;color:var(--faint);font-size:14px;border-bottom:1px solid var(--line)}
+#finding b{color:var(--fg)}
+#info{font-size:14px;color:var(--faint)}
+@media(max-width:850px){
+ main{display:block}aside{margin-top:20px}video{height:52vw}
+ #list{max-height:48vh}button{padding:7px;font-size:13px}
+ #marks button,#strip button{font-size:11px}#marks b{font-size:12px}
+ #strip,#marks{gap:3px}#summary{font-size:13px}
+}
+</style>
+<header><h1><mark>51</mark> Время касаний</h1><div id="summary"></div></header>
+<nav id="filters" aria-label="Подборки"></nav>
+<main>
+<article>
+  <div class="bar"><h2 id="title"></h2><span id="info"></span></div>
+  <video id="video" playsinline muted controls preload="metadata"></video>
+  <div class="row">
+    <button id="play">Повтор ×0,5</button><button id="whole">Весь розыгрыш</button>
+    <button id="prev" aria-label="Предыдущий кадр">−1 кадр</button>
+    <button id="next" aria-label="Следующий кадр">+1 кадр</button><span id="clock"></span>
+  </div>
+  <div id="marks"></div>
+  <div id="strip"></div>
+  <p id="caption"></p>
+</article>
+<aside>
+  <div class="bar"><h2 id="side"></h2><small id="count"></small></div>
+  <div id="finding"></div>
+  <div id="list"></div>
+</aside>
+</main>
+<script id="data" type="application/json">__CONTACTS__</script>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const data=JSON.parse($("data").textContent);
+const {items,frames,fps,offset,timeline}=data;
+const comparison=data.comparison;
+const v=$("video");
+const byRally=new Map(timeline.map(row=>[row.id,row]));
+const answer=x=>comparison?.answers[x.id];
+const ref=x=>comparison?.refs[x.id];
+const timed=items.filter(x=>Number.isFinite(ref(x)));
+const miss=x=>Math.abs(ref(x)-x.time_s)>.1000001;
+const block=items.filter(x=>x.block && (!comparison || ["yes","no"].includes(answer(x))));
+const labels={yes:"Касание",no:"Без касания",unclear:"Неясно"};
+const ms=t=>Math.round(t*1000)+" мс";
+function clock(t){
+  const n=Math.round(t*100);
+  return [Math.floor(n/6000),Math.floor(n/100)%60,n%100].map(s=>String(s).padStart(2,"0")).join(":").replace(/:(\d\d)$/,",$1");
+}
+function button(parent,text,action){
+  const b=document.createElement("button");
+  b.textContent=text;
+  b.onclick=()=>action(b);
+  parent.append(b);
+  return b;
+}
+function line(parent,tag,text){
+  const el=document.createElement(tag);
+  el.textContent=text;
+  parent.append(el);
+  return el;
+}
+let current, stopAt=Infinity, pending=null;
+function seek(t,play=false,rate=1,stop=Infinity){
+  v.pause();
+  stopAt=stop;
+  if(!v.readyState){pending=()=>seek(t,play,rate,stop);return}
+  v.playbackRate=rate;
+  const frame=Math.round((t-offset)*fps+1e-7);
+  v.currentTime=Math.max(0,Math.min(v.duration,offset+(frame+.25)/fps));
+  if(play)v.play().catch(()=>{});
+}
+function jump(t,b){
+  document.querySelectorAll(".chosen:not(#list button)").forEach(el=>el.classList.remove("chosen"));
+  b.classList.add("chosen");
+  seek(t);
+}
+function show(x,btn){
+  current=x;
+  const row=byRally.get(x.rally);
+  const title="№"+x.rally.slice(1)+" · отметка "+x.id.split("-")[1]+" · партия "+row.set;
+  $("title").textContent=title;
+  const hint=x.block_hint==="priority"?"Модель предполагает блок":"На блоке нет уверенности";
+  $("info").textContent=[x.block?hint:"",answer(x)?"Твой ответ — "+labels[answer(x)].toLowerCase():""]
+    .filter(Boolean).join("  /  ");
+  $("list").querySelector(".chosen")?.classList.remove("chosen");
+  btn.classList.add("chosen");
+  history.replaceState(null,"","#"+x.id);
+  $("marks").replaceChildren();
+  function mark(label,t){
+    const b=button($("marks"),label,b=>jump(t,b));
+    line(b,"b",clock(t));
+    return b;
+  }
+  mark("Исходное",x.t);
+  if(data.legacy)mark("Поправка",x.center);
+  const main=mark(x.refined?"По мячу":"Без уточнения",x.time_s);
+  if(Number.isFinite(ref(x)))mark("Сверка",ref(x));
+  $("strip").replaceChildren();
+  for(const [t,encoded] of frames[x.id]){
+    const b=button($("strip"),clock(t),b=>jump(t,b));
+    const img=new Image();
+    img.src="data:image/jpeg;base64,"+encoded;
+    img.alt="";
+    b.prepend(img);
+  }
+  let text=x.refined?"Найден излом траектории.":"Надёжного излома нет. Время оставлено без уточнения по мячу.";
+  if(x.block)text+=" Чья рука коснулась мяча, автоматически не определяем.";
+  if(Number.isFinite(ref(x)))text+=" Расхождение с покадровым ориентиром было "+ms(Math.abs(x.t-ref(x)))+
+    ", стало "+ms(Math.abs(x.time_s-ref(x)))+".";
+  $("caption").textContent=text+" Нажми на время или кадр, чтобы открыть его в исходнике.";
+  jump(x.time_s,main);
+}
+function select(name,group,filter,target){
+  for(const b of $("filters").children)b.setAttribute("aria-pressed",String(b===filter));
+  $("side").textContent=name;
+  $("count").textContent=group.length+" из "+items.length;
+  const note=$("finding");
+  note.replaceChildren();
+  if(group===block && comparison){
+    const high=block.filter(x=>x.block_hint==="priority");
+    line(note,"b",block.filter(x=>answer(x)==="yes").length+" с касанием · "+
+      block.filter(x=>answer(x)==="no").length+" без касания");
+    line(note,"div","Из "+high.length+" высоких оценок совпало с твоим «да» только "+
+      high.filter(x=>answer(x)==="yes").length+". Все спорные моменты сохранены.");
+  }else if(group.some(x=>Number.isFinite(ref(x))) && group!==items){
+    const counts=["t",...(data.legacy?["center"]:[]),"time_s"].map(k=>
+      group.filter(x=>Math.abs(x[k]-ref(x))<=.1000001).length);
+    line(note,"b","В пределах 0,1 с — "+counts.join(" → ")+" из "+group.length);
+    line(note,"div","Сверка — ближайший видимый кадр из прежнего разбора. Погрешность указана для итогового времени.");
+  }else note.textContent="Все исходные отметки сохранены. Изменение полёта мяча рядом с игроком не доказывает его касания.";
+  $("list").replaceChildren();
+  let selected;
+  for(const x of group){
+    const b=button($("list"),"",b=>show(x,b));
+    const status=group!==block && Number.isFinite(ref(x))?ms(Math.abs(ref(x)-x.time_s)):
+      labels[answer(x)] || (x.block?"Возможный блок":"");
+    line(b,"span",status).className=answer(x)==="yes"?"yes":miss(x)?"warn":"";
+    line(b,"strong","№"+x.id.slice(1).replace("-", " · "));
+    line(b,"small",clock(x.time_s)+"  ·  "+(x.refined?"по мячу":"без уточнения"));
+    if(x===target)selected=b;
+  }
+  const b=selected || $("list").firstElementChild;
+  b.click();
+  $("list").scrollTop=Math.max(0,b.offsetTop-$("list").firstElementChild.offsetTop-70);
+}
+v.onloadedmetadata=()=>{const fn=pending;pending=null;fn?.()};
+v.ontimeupdate=()=>{
+  $("clock").textContent=clock(offset+Math.floor((v.currentTime-offset)*fps+1e-5)/fps);
+  if(v.currentTime>=stopAt){v.pause();stopAt=Infinity}
+};
+v.onerror=()=>{$("caption").textContent="Видео недоступно. Открой отчёт через локальный сервер проекта."};
+v.src=data.video;
+$("play").onclick=()=>seek(current.time_s-.85,true,.5,current.time_s+.85);
+$("whole").onclick=()=>{const row=byRally.get(current.rally);seek(row.start,true,1,row.end)};
+for(const [id,delta] of [["prev",-1],["next",1]]){
+  $(id).onclick=()=>seek(offset+(Math.floor((v.currentTime-offset)*fps)+delta)/fps);
+}
+$("summary").textContent=timeline.length+" розыгрышей  /  "+items.length+" отметок  /  только просмотр";
+let target=items.find(x=>x.id===location.hash.slice(1));
+let first;
+for(const [name,group] of [["Спорные блоки",block],["Сверка времени",timed],["Ошибка > 0,1 с",timed.filter(miss)],["Все отметки",items]]){
+  if(!group.length)continue;
+  const b=button($("filters"),name+" · "+group.length,b=>select(name,group,b,target));
+  if(!first && (!target || group.includes(target)))first=b;
+}
+if(first)first.click();
+else $("caption").textContent="В выбранном разборе нет отметок времени.";
+target=null;
+</script>
+</html>
