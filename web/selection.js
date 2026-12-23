@@ -17,10 +17,22 @@ const Selection = (() => {
     const kept = rows.filter(r => r.decision==="keep" && answers[r.id]!=="no");
     const groups = {review, selected, kept, all:rows};
     const guided=rows.filter(r=>r.reason==="tracked");
+    const touches=rows.filter(r=>r.reason==="participation");
+    if (touches.length) groups.touches=touches;
+    const twiceNo=review.filter(doubleNo);
+    if (twiceNo.length) {
+      groups.priority=review.filter(r=>!doubleNo(r));
+      groups.twiceNo=twiceNo;
+    }
     const alternatives=review.filter(r=>r.alternatives?.length);
     if (guided.length) groups.guided=guided;
     if (alternatives.length) groups.alternatives=alternatives;
     return groups;
+  }
+
+  function doubleNo(r) {
+    const votes=r.readings.filter(v=>v.verdict);
+    return votes.length===2 && votes.every(v=>v.verdict==="no");
   }
 
   function boxes(row, time) {
@@ -36,7 +48,7 @@ const Selection = (() => {
     const i = rows.indexOf(after)+1;
     return [...rows.slice(i), ...rows.slice(0,i)].find(r => !answers[r.id]);
   }
-  return {parse, groups, nextPending, boxes};
+  return {parse, groups, nextPending, boxes, doubleNo};
 })();
 
 if (typeof module !== "undefined") module.exports = Selection;
@@ -47,8 +59,10 @@ function startSelection() {
   const data = JSON.parse($("data").textContent);
   const video = document.querySelector("video");
   const names = {review:"Проверить",selected:"Подборка с запасом",kept:"Отобраны ИИ",all:"Все",
-                 guided:"Подтверждены с трекером", alternatives:"Другая версия касания"};
+                 priority:"В первую очередь",twiceNo:"Два «нет»",
+                 touches:"Подтвердили участие", guided:"Подтверждены с трекером", alternatives:"Другая версия касания"};
   const reasons = {
+    participation:"Оба просмотра подтвердили участие. Они могли заметить разные касания. Тип действия и очки не оценивали.",
     tracked:"Повтор с рамками подтвердил действие. Сравни с исходными версиями ниже.",
     boundary:"Проверь границы и счёт. Решение относится только к этому розыгрышу.",
     empty:"Касания не нашли, но остались сомнения. Посмотри целиком.",
@@ -60,8 +74,13 @@ function startSelection() {
   };
   const labels = {yes:"Оставлен",no:"Исключён",unsure:"Оставлен с сомнением"};
   const duration = t => Math.floor(t/60)+":"+String(Math.floor(t%60)).padStart(2,"0");
-  const stamp = t => duration(t)+","+Math.floor(t*10+1e-6)%10;
+  const stamp = t => {
+    if (!data.touch) return duration(t)+","+Math.floor(t*10+1e-6)%10;
+    const ticks=Math.round(t*100);
+    return duration(ticks/100)+","+String(ticks%100).padStart(2,"0");
+  };
   let answers={}, mode="review", list=[], row, saving=false, ready=false, auto=false;
+  const isReview=()=>["review","priority","twiceNo"].includes(mode);
   if (data.tracking) {
     $("legend").hidden=false;
     let enabled=true;
@@ -120,9 +139,12 @@ function startSelection() {
     const groups = Selection.groups(data.rows,answers);
     const review=groups.review;
     const pending=review.filter(r=>!answers[r.id]);
+    const remaining=isReview()?list.filter(r=>!answers[r.id]):pending;
     $("progress").textContent = "Проверка участия · " + review.length + " из " + data.rows.length +
       "   ·   Осталось " + pending.length + "   ·   " +
       duration(Math.round(pending.reduce((t,r)=>t+r.end-r.start,0))) + " игры без пауз";
+    if (mode==="priority" || mode==="twiceNo")
+      $("progress").textContent+=" · В этом списке осталось "+remaining.length;
     $("filters").replaceChildren(...Object.entries(groups).map(([k,rs]) => {
       const b=button(names[k]+" · "+rs.length,()=>choose(k),mode===k);
       b.disabled=saving || !rs.length;
@@ -156,18 +178,30 @@ function startSelection() {
     $("rally").textContent="№"+r.id.slice(1)+" · Партия "+r.set;
     $("score").textContent=r.before.join("–")+" → "+r.after.join("–");
     $("reason").textContent=r.explanation || (r.partial?"Часть игры скрыта трансляцией. Если сомневаешься, оставь розыгрыш.":reasons[r.reason]);
+    if (data.touch && Selection.doubleNo(r))
+      $("reason").textContent="Оба новых просмотра ответили «нет». Раньше было подозрение на касание. Оставили на проверку.";
     $("gap").hidden=!(r.gap && r.gap.end>r.gap.start);
     if (!$("gap").hidden) $("gap").href=data.video+"#t="+r.gap.start+","+r.gap.end;
     $("more").href="index.html#"+r.id;
     $("notes").replaceChildren();
-    const times=[];
+    $("views").replaceChildren();
+    const times=[], shown=new Set();
     for (const reading of r.readings) {
       const p=document.createElement("p");
       p.textContent=reading.name+" · "+(reading.note || "Без комментария");
       $("notes").append(p);
-      times.push(...reading.times);
+      if (reading.verdict==="yes") {
+        const t=reading.times[0];
+        $("views").append(button(reading.name+" · "+stamp(t),()=>seek(t)));
+        shown.add(stamp(t));
+      } else if (reading.verdict) {
+        const badge=document.createElement("span");
+        badge.textContent=reading.name;
+        $("views").append(badge);
+      } else times.push(...reading.times);
     }
-    $("tips").replaceChildren(...[...new Set(times)].sort((a,b)=>a-b).map(t=>
+    const remaining=[...new Set(times)].filter(t=>!shown.has(stamp(t)));
+    $("tips").replaceChildren(...remaining.sort((a,b)=>a-b).map(t=>
       button((r.alternatives?.includes(t)?"Новая версия · ":"")+stamp(t),()=>seek(t))));
     $("seek").min=left();
     $("seek").max=right();
@@ -180,7 +214,7 @@ function startSelection() {
     const groups=Selection.groups(data.rows,answers);
     mode=groups[key]?.length?key:groups.selected.length?"selected":"all";
     list=groups[mode];
-    open(list.includes(r)?r:(mode==="review" && Selection.nextPending(list,answers)) || list[0]);
+    open(list.includes(r)?r:(isReview() && Selection.nextPending(list,answers)) || list[0]);
   }
 
   async function save(choice) {
@@ -200,7 +234,7 @@ function startSelection() {
       answers=fresh;
       $("error").textContent="";
       saving=false;
-      const next=choice && mode==="review" && Selection.nextPending(list,answers,row);
+      const next=choice && isReview() && Selection.nextPending(list,answers,row);
       if (next) open(next);
       else if (mode==="selected" || mode==="kept") choose(mode,row);
       else draw();
@@ -214,10 +248,10 @@ function startSelection() {
 
   $("title").textContent=data.title;
   document.title="Участие · "+data.title;
-  const requested=data.tracking && data.rows.find(r=>"#"+r.id===location.hash);
-  if (data.tracking) {
-    const t=data.tracking;
-    $("title").textContent+=" · Эксперимент. На проверку "+t.before+" → "+
+  const comparison=data.tracking || data.touch;
+  const requested=comparison && data.rows.find(r=>"#"+r.id===location.hash);
+  if (comparison) {
+    $("title").textContent+=(data.touch?" · Только касание":"")+" · Эксперимент. На проверку "+comparison.before+" → "+
       data.report.review.rallies+" · Ответы общие с исходной подборкой";
   }
   for (const k of ["yes","no","unsure"]) $(k).onclick=()=>save(k);

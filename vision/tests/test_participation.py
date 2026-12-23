@@ -11,6 +11,7 @@ sys.path[:0] = [str(root), str(root/"vision")]
 import night_server as server
 import night_worker as worker
 import night_focus
+import night_touch
 import paired_review as pr
 import participation as part
 
@@ -143,6 +144,18 @@ class Participation(unittest.TestCase):
         self.assertIn("selection.html",server.dashboard())
         with patch.object(server,"ROOT",Path.cwd()):
             self.check_saving(data)
+        originals = {f:pr.digest(f) for f in folder.iterdir()}
+        yes = dict(id="r1", touch="yes", identity="number", time_s=3., evidence="contact", note="Visible")
+        with patch.object(night_focus,"frames", return_value=[]), \
+                patch.object(night_touch,"read_images", return_value=[yes]) as model:
+            trial = night_touch.run(folder, "shirt")
+            self.assertEqual(trial["confirmed"], ["r1"])
+            self.assertEqual(trial, night_touch.run(folder, "shirt", cached_only=True))
+            self.assertEqual(model.call_count, 2)
+        self.assertIn("touch.html", server.dashboard())
+        self.assertEqual(originals, {f:pr.digest(f) for f in originals})
+        with patch.object(server,"ROOT",Path.cwd()):
+            self.check_saving(server.review_data(folder/"touch.html"))
         self.assertEqual(old,{f:pr.digest(f) for f in old})
         self.assertFalse(server.PRIVATE.fullmatch(str(job/"participation-cache/r1.json")))
         with self.assertRaises(ValueError):

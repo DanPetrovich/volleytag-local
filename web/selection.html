@@ -27,6 +27,9 @@ video{width:100%;aspect-ratio:16/9;background:#000;display:block;margin:12px 0;b
 #progress{margin-top:6px}#choices{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 #choices button{font-weight:600;padding:12px 6px}#unsure{grid-column:span 2}
 #tips{display:flex;flex-wrap:wrap;gap:6px}#tips:empty{display:none}
+#views{display:flex;flex-wrap:wrap;gap:6px}#views:empty{display:none}
+#views span,#views button{font-size:14px;padding:7px 10px;border-radius:8px}
+#views span{background:#0d1929;color:var(--dim)}#views button{color:var(--green)}
 summary{cursor:pointer;color:var(--blue)}#notes p{font-size:14px;margin:10px 0;overflow-wrap:anywhere}
 #status{color:var(--green);font-size:14px}footer{margin-top:14px}
 @media(max-width:850px){main{grid-template-columns:1fr;gap:9px}section,aside{padding:12px}
@@ -52,7 +55,7 @@ summary{cursor:pointer;color:var(--blue)}#notes p{font-size:14px;margin:10px 0;o
 <div id="list"></div></section>
 <aside><h2>Ты касался мяча?</h2>
 <p id="reason"></p><a id="gap" target="_blank" rel="noopener" hidden>Открыть пропуск перед розыгрышем</a>
-<div id="tips"></div>
+<div id="views"></div><div id="tips"></div>
 <div id="choices"><button id="yes">Да, оставить</button><button id="no">Нет касания</button>
 <button id="unsure">Не видно · оставить</button></div>
 <small>Выбор сохраняется сразу. В «Подборке с запасом» остаются и спорные моменты. Чтобы исключить розыгрыш, нажми «Нет касания».</small>

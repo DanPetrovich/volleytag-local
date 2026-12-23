@@ -51,7 +51,7 @@ def url(value):
     return clean
 
 
-def enqueue(source, title, hints=None, focus=False, *, orange=None, tracking=False):
+def enqueue(source, title, hints=None, focus=False, *, orange=None, tracking=False, touch=False):
     # Explicit descriptions (including older forms) are complete by default.
     if orange is None:
         orange = hints is None
@@ -77,6 +77,8 @@ def enqueue(source, title, hints=None, focus=False, *, orange=None, tracking=Fal
     config = dict(source=source, title=title.strip(), hints=hints.strip(), focus=focus)
     if tracking:
         config["tracking"] = dict(orange=orange)
+    if touch:
+        config["touch"] = True
     atomic(job/"job.json", config)
     return job
 
@@ -273,6 +275,16 @@ def run_tracking(job):
         atomic(job/"tracking-error.json", dict(error=type(exc).__name__))
 
 
+def run_touch(job):
+    """Isolate optional participation reads from the completed report."""
+    import sys
+    try:
+        subprocess.run([sys.executable, "-u", "vision/night_touch.py", job.name],
+                       check=True, timeout=7200)
+    except (OSError, subprocess.SubprocessError) as exc:
+        atomic(job/"touch-error.json", dict(error=type(exc).__name__))
+
+
 def run_job(job):
     config = read(job/"job.json")
     def update(state, **kwargs):
@@ -331,6 +343,8 @@ def run_job(job):
         atomic(job/"selection-error.json", dict(error=type(err).__name__))
         summary["selection_error"] = True
     update("ready", summary=summary)
+    if config.get("touch") and "selection" in summary:
+        run_touch(job)
     if config.get("tracking") and "selection" in summary:
         run_tracking(job)
 
@@ -369,6 +383,7 @@ def main():
                             help="Для архивных игр без оранжевых кроссовок")
     add.add_argument("--focus", action="store_true")
     add.add_argument("--tracking", action="store_true", help="also create a tracked comparison")
+    add.add_argument("--touch", action="store_true", help="compare two participation-only reads")
     run = commands.add_parser("run")
     run.add_argument("--retry")
     gaps = commands.add_parser("gaps")
@@ -380,7 +395,7 @@ def main():
     args = cli.parse_args()
     if args.command == "queue":
         print(enqueue(args.source if args.source.startswith("https://") else Path(args.source),
-                      args.title, args.hints, args.focus, tracking=args.tracking))
+                      args.title, args.hints, args.focus, tracking=args.tracking, touch=args.touch))
     elif args.command == "selection":
         print(encode(select_finished(args.job_id, args.verify, args.cached_only)))
     elif args.command == "gaps":

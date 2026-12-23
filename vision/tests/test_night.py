@@ -70,6 +70,7 @@ class NightQueue(unittest.TestCase):
     def test_queue_form_stores_selected_appearance_and_focus(self):
         page = server.dashboard()
         self.assertIn('name="orange" value="yes" checked', page)
+        self.assertIn('name="touch" value="yes">', page)
         self.assertIn(worker.BASE_HINTS, page)
         self.assertNotIn(worker.ORANGE_HINT, page)
         for orange in (True, False):
@@ -77,6 +78,7 @@ class NightQueue(unittest.TestCase):
             fields = dict(title="Игра", url=source, hints="Дальняя сторона", focus="yes")
             if orange:
                 fields["orange"] = "yes"
+                fields.update(tracking="yes", touch="yes")
             raw = urlencode(fields).encode()
             handler = object.__new__(server.Handler)
             handler.path = "/queue"
@@ -91,6 +93,8 @@ class NightQueue(unittest.TestCase):
             job = next(worker.read(f) for f in worker.QUEUE.glob("*/job.json")
                        if worker.read(f)["source"] == source)
             self.assertTrue(job["focus"])
+            self.assertEqual(job.get("touch", False), orange)
+            self.assertEqual("tracking" in job, orange)
             self.assertEqual(job["hints"], fields["hints"] + (" "+worker.ORANGE_HINT if orange else ""))
 
     def test_cli_custom_description_and_archive_override(self):

@@ -31,11 +31,6 @@ def verified_source(folder):
             or src["target"] != (folder/"selection.json").as_posix()
             or src["lock"] != signature([lock, src["rows"]])):
         raise ValueError("unexpected source")
-    return src, video, forecast["video_sha256"]
-
-
-def inputs(folder, profile, hints="", *, orange=None, cached_only=False):
-    src, video, video_hash = verified_source(folder)
     rows = src["rows"]
     if not rows or len({r["id"] for r in rows}) != len(rows):
         raise ValueError("missing or duplicate rally")
@@ -44,6 +39,12 @@ def inputs(folder, profile, hints="", *, orange=None, cached_only=False):
                 or not 0 <= row["start"] < row["end"]
                 or row["decision"] not in ("keep", "review", "skip")):
             raise ValueError("invalid input rally")
+    return src, video, forecast["video_sha256"]
+
+
+def inputs(folder, profile, hints="", *, orange=None, cached_only=False):
+    src, video, video_hash = verified_source(folder)
+    rows = src["rows"]
     if profile is None:
         profile = calibrate(folder, hints, orange, cached_only=cached_only)
     for game in {r["set"] for r in rows}:
@@ -359,10 +360,12 @@ def supplement(source, views, checks, tracks):
     return data
 
 
-def write_report(folder, data):
+def write_report(folder, data, *, name="tracking.html"):
     from paired_review import WEB
     import os
     import tempfile
+    if name not in ("tracking.html", "touch.html"):
+        raise ValueError("invalid comparison page")
     template = (WEB/"selection.html").read_text(encoding="utf-8")
     code = (WEB/"selection.js").read_text(encoding="utf-8")
     page = template.replace('<script src="selection.js"></script>', "<script>\n"+code+"\n</script>")
@@ -371,7 +374,7 @@ def write_report(folder, data):
     page = page.replace("__SELECTION__", encode(data))
     with tempfile.NamedTemporaryFile(mode="w", dir=folder, encoding="utf-8", delete=False) as out:
         out.write(page)
-    os.replace(out.name, folder/"tracking.html")
+    os.replace(out.name, folder/name)
 
 
 def run(folder, profile, hints, *, orange=None, cached_only=False, compare_plain=False):
