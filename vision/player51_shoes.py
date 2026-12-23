@@ -142,17 +142,34 @@ def phases(times, results):
         last = t, target, i
 
 
-def track_segments(times, groups, switches):
+def track_segments(times, groups, switches, *, direct=None):
     """No votes, motion or reacquisition across side changes, even in a tight edit."""
     starts = [0] + [bisect_left(times, t) for t in switches]
     for start, end in zip(starts, starts[1:] + [len(times)]):
         segment = times[start:end]
-        results = track(segment, groups[start:end])
+        candidates = groups[start:end]
+        results = track(segment, candidates)
+        if direct is not None:
+            from player51_number import decide
+
+            for i, result in enumerate(results):
+                original = fuse(direct[start+i], result)
+                result["original"] = original
+                result["chosen"], result["reason"] = decide(segment, candidates, i, original, affinity)
         yield from zip(results, phases(segment, results), strict=True)
 
 
+def number_fields(result):
+    original, chosen = result["original"], result["chosen"]
+    proposed = chosen["box"] if chosen else [""]*4
+    fields = [int(original is not chosen), result["reason"], *proposed]
+    for candidate in (original, chosen):
+        fields.extend([round(v, 5) for v in candidate["number"]] if candidate else [""]*4)
+    return fields
+
+
 def scan(video, cache, side, output, *, shoe_model=None, net_floor=None,
-         court_calibration=None, dark_green_kit=False, switches=()):
+         court_calibration=None, dark_green_kit=False, switches=(), number_model=None):
     """Read an unmodified fused cache. Never assign to, or overwrite, source track IDs."""
     import cv2
 
@@ -175,6 +192,11 @@ def scan(video, cache, side, output, *, shoe_model=None, net_floor=None,
     if shoe_model is not None:
         from player51_shoe_net import load_model, rescore
         model = load_model(shoe_model)
+    if number_model is not None:
+        if shoe_model is None:
+            raise ValueError("the jersey experiment requires --shoe-model")
+        from player51_number import LABELS, load_model as load_number, read_frame
+        reader = load_number(number_model)
     groups, direct = [], []
     opposite = "far" if side == "near" else "near"
     line = None
@@ -201,19 +223,30 @@ def scan(video, cache, side, output, *, shoe_model=None, net_floor=None,
                                     dark_green_kit=dark_green_kit)
             if shoe_model is not None:
                 group = rescore(model, frame, group)
+            if number_model is not None:
+                group, direct[-1] = read_frame(reader, frame, group, direct[-1])
             groups.append(group)
     finally:
         cap.release()
-    segments = list(track_segments(times, groups, switches))
+    segments = list(track_segments(times, groups, switches,
+                                   direct=direct if number_model is not None else None))
+    extra = []
+    if number_model is not None:
+        extra = ["number_review", "number_reason", "proposed_x1", "proposed_y1",
+                 "proposed_x2", "proposed_y2"]
+        extra.extend(f"{role}_number_{label}" for role in ("original", "proposed") for label in LABELS)
     output.parent.mkdir(parents=True, exist_ok=True)
     with output.open("x", encoding="utf-8", newline="") as handle:
         writer = csv.writer(handle)
         writer.writerow(["time_s", "state", "source", "x1", "y1", "x2", "y2",
                          "phase", "votes", "score", "margin", "shoe",
                          "track_x1", "track_y1", "track_x2", "track_y2",
-                         "direct_x1", "direct_y1", "direct_x2", "direct_y2", "review_alternative"])
+                         "direct_x1", "direct_y1", "direct_x2", "direct_y2", "review_alternative",
+                         *extra])
         for t, base, (result, phase) in zip(times, direct, segments, strict=True):
-            best = fuse(base, result)
+            # The jersey path is advisory. Never drop a position or replace a
+            # player in the original columns on the strength of the number.
+            best = result["original"] if extra else fuse(base, result)
             target = result["track"]
             blank = [""]*4
             writer.writerow([t, "visible" if best else "missing",
@@ -223,7 +256,8 @@ def scan(video, cache, side, output, *, shoe_model=None, net_floor=None,
                              round(target["shoe"], 4) if target else "",
                              *(target["box"] if target else blank),
                              *(base["box"] if base else blank),
-                             int(best is not None and best is not base)])
+                             int(best is not None and best is not base),
+                             *(number_fields(result) if extra else [])])
 
 
 if __name__ == "__main__":
@@ -234,6 +268,8 @@ if __name__ == "__main__":
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--shoe-model", type=Path,
                         help="Use locally trained footwear CNN scores instead of the color rule")
+    parser.add_argument("--number-model", type=Path,
+                        help="Append jersey suggestions for review. Requires --shoe-model.")
     floor = parser.add_mutually_exclusive_group()
     floor.add_argument("--net-floor", type=float, nargs=4, metavar=("X1", "Y1", "X2", "Y2"),
                        help="Two floor points under the net in original video pixels")
@@ -245,4 +281,4 @@ if __name__ == "__main__":
     args = parser.parse_args()
     scan(args.video, json.loads(args.cache.read_text(encoding="utf-8")), args.side, args.output,
          shoe_model=args.shoe_model, net_floor=args.net_floor, court_calibration=args.court_calibration,
-         dark_green_kit=args.dark_green_kit, switches=args.switch_side_at)
+         dark_green_kit=args.dark_green_kit, switches=args.switch_side_at, number_model=args.number_model)
