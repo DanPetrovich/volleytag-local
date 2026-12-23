@@ -75,6 +75,71 @@ class Motion(unittest.TestCase):
             for key in before.keys() - {"trajectory", "motion"}:
                 self.assertEqual(before[key], after[key])
 
+    def test_reacquire_against_a_smooth_high_confidence_wrong_track(self):
+        times = [i*.2 for i in range(6)]
+        direct = [person(170+i, direct=.95, number=2) for i in range(6)]
+        target = [person(10+i, number=1 if i % 2 == 0 else 0,
+                         shoe=.65 if i % 2 else 0.) for i in range(6)]
+        groups = [[c] for c in target]
+        saved = json.dumps([direct, groups])
+        first = motion.stabilize(times, groups, direct, direct)
+        path = motion.stabilize(times, groups, direct, direct, reacquire=True)
+        self.assertEqual(first, direct)
+        self.assertEqual(path, target)
+        self.assertEqual(json.dumps([direct, groups]), saved)
+        self.assertEqual(motion.stabilize(times, groups, direct, direct), first)
+
+    def test_reacquire_does_not_invent_identity_votes_or_repair_across_gaps(self):
+        times = [0., .2, .4, .6, .8]
+        wrong = person(180, direct=.9, number=2)
+        anchor = person(23, number=1, shoe=.96)
+        geometry = {"box": [21, 0, 51, 100]}
+        self.assertLess(motion.identity_score(wrong, [], wrong, wrong), 0.)
+        self.assertEqual(motion.identity_score(geometry, [], wrong, wrong), 0.)
+        groups = [[geometry], [anchor], [], [anchor], [geometry]]
+        direct = [wrong, anchor, None, anchor, wrong]
+        self.assertEqual(motion.stabilize(times, groups, direct, direct, reacquire=True), direct)
+        split = list(shoes.track_segments(times[:3], [[], [anchor], []], [.2],
+                                          direct=[wrong, anchor, anchor], trajectory=True,
+                                          reserve=[[geometry], [], []], reacquire=True))
+        self.assertIs(split[0][0]["trajectory"], wrong)
+        self.assertEqual(split[1][0]["motion"], "start")
+
+    def test_reacquire_endpoint_needs_an_unambiguous_observation(self):
+        times = [0., .2, .4]
+        wrong = motion.state(person(220), 0.)
+        left, right = [motion.state(person(x), 2.7) for x in (21, 22)]
+        alt, rival = [motion.state(person(x), 0.) for x in (20, 45)]
+        for options, expected in (([wrong, alt, rival], wrong), ([wrong, alt], alt)):
+            self.assertIs(motion.bridge(times, [options, [left], [right]])[0], expected.row)
+            self.assertIs(motion.bridge(times, [[right], [left], options])[-1], expected.row)
+
+    def test_reacquire_requires_calibration_and_both_models(self):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(sys.modules, cv2=Mock()):
+            args = (Path("test.mp4"), {}, "far", Path(folder)/"result.csv")
+            with self.assertRaisesRegex(ValueError, "shoe-model"):
+                shoes.scan(*args, reacquire=True)
+            with self.assertRaisesRegex(ValueError, "net line"):
+                shoes.scan(*args, reacquire=True, shoe_model="shoe", number_model="jersey")
+            self.assertFalse(args[-1].exists())
+
+    def test_isolated_repair_uses_real_detection_and_independent_neighbors(self):
+        times = [0., .2, .4]
+        a = motion.state(person(10), 2.5)
+        b = motion.state(person(12), 2.5)
+        wrong = motion.state(person(150), .8)
+        candidate = motion.state(person(24), 0.)
+        # Isolate the check after the path solver, including the case where
+        # the previous correction would be the only evidence for a new one.
+        with patch.object(motion, "solve", side_effect=lambda _, sets: [s[0].row for s in sets]):
+            middle = motion.bridge(times, [[a], [wrong, candidate], [b]])
+            self.assertIs(middle[1], candidate.row)
+            weak = motion.state(person(12), .99)
+            self.assertIs(motion.bridge(times, [[a], [wrong, candidate], [weak]])[1], wrong.row)
+            consecutive = [[a], [wrong, candidate], [wrong, candidate], [b]]
+            self.assertEqual(motion.bridge([*times, .6], consecutive),
+                             [a.row, wrong.row, wrong.row, b.row])
+
     def test_velocity_uses_elapsed_time_and_scale(self):
         a, b, c = [motion.state(person(x), 0.) for x in [20, 40, 100]]
         self.assertAlmostEqual(motion.turn(a, b, c, .2, .8), 0.)

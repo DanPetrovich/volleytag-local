@@ -143,8 +143,10 @@ def phases(times, results):
 
 
 def track_segments(times, groups, switches, *, direct=None, trajectory=False, numbers=True,
-                   reserve=None):
+                   reserve=None, reacquire=False):
     """No votes, motion or reacquisition across side changes, even in a tight edit."""
+    if reacquire and (not trajectory or not numbers or reserve is None or direct is None):
+        raise ValueError("reacquisition requires a trajectory, reserve and identity readings")
     if reserve is not None and (not trajectory or len(reserve) != len(times)):
         raise ValueError("expected trajectory mode and one reserve group per time")
     if trajectory and direct is None:
@@ -171,7 +173,7 @@ def track_segments(times, groups, switches, *, direct=None, trajectory=False, nu
                 options = candidates
                 if reserve is not None:
                     options = [g + r for g, r in zip(candidates, reserve[start:end], strict=True)]
-                path = stabilize(segment, options, bases, prior)
+                path = stabilize(segment, options, bases, prior, reacquire=reacquire)
                 for i, result in enumerate(results):
                     result["trajectory"] = path[i]
                     result["motion"] = motion_state(segment, path, i)
@@ -228,7 +230,7 @@ def number_fields(result):
 
 def scan(video, cache, side, output, *, shoe_model=None, net_floor=None,
          court_calibration=None, dark_green_kit=False, switches=(), number_model=None,
-         trajectory=False, trajectory_reserve=False):
+         trajectory=False, trajectory_reserve=False, reacquire=False):
     """Read an unmodified fused cache. Never assign to, or overwrite, source track IDs."""
     import cv2
 
@@ -238,6 +240,10 @@ def scan(video, cache, side, output, *, shoe_model=None, net_floor=None,
         raise ValueError("specify the side occupied by player 51")
     if net_floor is not None and court_calibration is not None:
         raise ValueError("specify only one net floor line")
+    if reacquire:
+        if shoe_model is None or number_model is None:
+            raise ValueError("--reacquire requires --shoe-model and --number-model")
+        trajectory = trajectory_reserve = True
     if trajectory_reserve and (not trajectory or (net_floor is None and court_calibration is None)):
         raise ValueError("reserve positions require --trajectory and a calibrated net line")
     if (any(not math.isfinite(t) or t <= 0 for t in switches)
@@ -295,7 +301,7 @@ def scan(video, cache, side, output, *, shoe_model=None, net_floor=None,
         cap.release()
     numbers = number_model is not None
     segments = list(track_segments(times, groups, switches, numbers=numbers, trajectory=trajectory,
-                                   reserve=reserve,
+                                   reserve=reserve, reacquire=reacquire,
                                    direct=direct if numbers or trajectory else None))
     extra = []
     if numbers:
@@ -344,6 +350,8 @@ if __name__ == "__main__":
                         help="Append an offline motion path and flag unresolved jumps")
     parser.add_argument("--trajectory-reserve", action="store_true",
                         help="Experimental extra boxes for --trajectory only. Requires a net line.")
+    parser.add_argument("--reacquire", action="store_true",
+                        help="Recheck identity on the reserve trajectory. Requires both models and a net line.")
     floor = parser.add_mutually_exclusive_group()
     floor.add_argument("--net-floor", type=float, nargs=4, metavar=("X1", "Y1", "X2", "Y2"),
                        help="Two floor points under the net in original video pixels")
@@ -356,4 +364,4 @@ if __name__ == "__main__":
     scan(args.video, json.loads(args.cache.read_text(encoding="utf-8")), args.side, args.output,
          shoe_model=args.shoe_model, net_floor=args.net_floor, court_calibration=args.court_calibration,
          dark_green_kit=args.dark_green_kit, switches=args.switch_side_at, number_model=args.number_model,
-         trajectory=args.trajectory, trajectory_reserve=args.trajectory_reserve)
+         trajectory=args.trajectory, trajectory_reserve=args.trajectory_reserve, reacquire=args.reacquire)

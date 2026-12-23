@@ -132,7 +132,71 @@ def solve(times, states):
             for i, s in enumerate(path)]
 
 
-def stabilize(times, groups, direct, original):
+def identity_score(row, group, direct, previous):
+    """Reduce the prior on a smooth path when another jersey keeps winning."""
+    match = row
+    if row is direct and group:
+        closest = max(group, key=lambda g: iou(row["box"], g["box"]))
+        if iou(closest["box"], row["box"]) >= .50:
+            match = closest
+    shoe = match.get("shoe", 0.)
+    number = row.get("number", match.get("number", (1., 0., 0., 0.)))
+    score = .35 if row is previous else 0.
+    if row is direct:
+        score += .65 * row["direct_confidence"]
+    score += 2.8 * shoe
+    if number[1] >= .95:
+        score += 2.55
+    elif max(number[2:]) >= .95 and shoe < .35:
+        score -= 2.
+    return score
+
+
+def compatible(a, b, dt):
+    return (distance(a, b) < .12 + 1.65*dt
+            and max(a.height, b.height) < 1.9*min(a.height, b.height))
+
+
+def bridge(times, states):
+    """Check isolated conflicts against two visual anchors, without chaining repairs."""
+    rows = solve(times, states)
+    chosen = [next(s for s in group if s.row is row)
+              for group, row in zip(states, rows, strict=True)]
+    # Even together, detector and prior score at most 1.0. Geometry alone
+    # must never qualify a reserve position as a visual anchor.
+    anchor = 1.9
+    for i, current in enumerate(chosen):
+        if current.score >= anchor or len(states[i]) < 2:
+            continue
+        if i == 0 or i == len(times)-1:
+            step = 1 if i == 0 else -1
+            j, k = i+step, i+2*step
+            a, b = chosen[j], chosen[k]
+            dt = abs(times[i]-times[j])
+            if (min(a.score, b.score) < anchor or compatible(current, a, dt)
+                    or not compatible(a, b, abs(times[j]-times[k]))):
+                continue
+            nearby = [s for s in states[i] if s.score >= 0 and compatible(s, a, dt)]
+            if len(nearby) == 1:
+                rows[i] = nearby[0].row
+            continue
+        a, b = chosen[i-1], chosen[i+1]
+        if min(a.score, b.score) < anchor or distance(a, b) >= .65:
+            continue
+        left, right = times[i]-times[i-1], times[i+1]-times[i]
+        weight = left/(left+right)
+        expected = state({"box": [x*(1-weight)+y*weight
+                                  for x, y in zip(a.row["box"], b.row["box"])]}, 0.)
+        if distance(current, expected) <= .55:
+            continue
+        best = min(states[i], key=lambda s: distance(s, expected))
+        if (best.score >= 0 and distance(best, expected) < .40
+                and compatible(a, best, left) and compatible(best, b, right)):
+            rows[i] = best.row
+    return rows
+
+
+def stabilize(times, groups, direct, original, *, reacquire=False):
     """Run separately per camera and court side. Do not mask jumps by dropping detections."""
     if (not len(times) == len(groups) == len(direct) == len(original)
             or any(not math.isfinite(t) for t in times)
@@ -149,6 +213,15 @@ def stabilize(times, groups, direct, original):
             end += 1
         if end-start >= 3:
             states = [candidates(groups[i], direct[i], original[i]) for i in range(start, end)]
-            result[start:end] = solve(times[start:end], states)
+            path = solve(times[start:end], states)
+            if reacquire:
+                for j, previous in enumerate(path):
+                    i = start+j
+                    # Preserve the first pass as the fallback, including ties.
+                    rows = [previous] + [s.row for s in states[j] if s.row is not previous]
+                    states[j] = [state(c, identity_score(c, groups[i], direct[i], previous))
+                                 for c in rows]
+                path = bridge(times[start:end], states)
+            result[start:end] = path
         start = end
     return result
