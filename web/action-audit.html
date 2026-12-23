@@ -1,0 +1,448 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VolleyTag · Сверка действий</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--base:#081516;--card:#102325;--line:#294244;--text:#f4f9f8;--soft:#adc1c1;--lime:#c0fa7d;--blue:#77dfdc;--gold:#ffcd8b}
+body{margin:auto;max-width:1510px;padding:20px 3% 60px;background:var(--base);color:var(--text);font:15px/1.45 system-ui,sans-serif}
+header,nav,.line,.controls,footer{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+header,.line{justify-content:space-between}
+h1,h2,p{margin:0}h1{font-size:23px;letter-spacing:-.7px}h2{font-size:18px}
+mark{display:inline-block;background:var(--lime);padding:2px 9px;border-radius:7px;margin-right:8px;color:#102017;font-size:19px}
+button,select{background:#152c2e;border:1px solid #335153;color:inherit;font:inherit;font-weight:550;font-size:14px;padding:8px 11px;border-radius:8px;cursor:pointer;max-width:100%}
+button:disabled{opacity:.42;cursor:default}
+button:hover,select:hover,:focus-visible{border-color:var(--lime)}
+button[aria-pressed=true],.play{color:#102017;background:var(--lime)}
+p,small,summary,.sub{color:var(--soft);font-size:13px}
+small{display:block}
+nav{margin:15px 0 7px}
+#numbers{display:grid;grid-template-columns:repeat(5,1fr);margin:14px 0;gap:1px;border-radius:12px;overflow:hidden;background:var(--line)}
+#numbers div{padding:10px 15px;background:var(--card)}
+#numbers b{display:block;font-size:22px;font-variant-numeric:tabular-nums}
+b{font-weight:650}
+main{display:grid;gap:24px;grid-template-columns:minmax(0,1.58fr) minmax(355px,1fr)}
+aside,article{min-width:0}
+video{display:block;width:100%;height:min(40vh,34vw);object-fit:contain;background:#030909;border-radius:10px;cursor:pointer;margin:8px 0}
+#bar{flex:1;min-width:40px;accent-color:var(--lime)}
+.controls{gap:5px;margin:6px 0}
+.controls button{padding:6px 10px}
+#clock{font-variant-numeric:tabular-nums;color:var(--blue)}
+#versions{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0}
+#versions div{background:var(--card);border-radius:8px;padding:10px 13px;border-left:3px solid var(--blue)}
+#versions div+div{border-color:var(--lime)}
+#versions b{display:block;font-size:16px;margin:3px 0}
+#note{color:var(--text);font-size:14px;margin:6px 0;line-height:1.55}
+#status,.warn{color:var(--gold)}
+#queue{max-height:62vh;overflow-y:auto;scrollbar-color:#466166 var(--base);margin-top:8px}
+#queue button{display:block;text-align:left;width:100%;padding:11px 12px;background:none;border-color:transparent;border-bottom-color:var(--line);border-radius:0;font-weight:500}
+#queue button[aria-current=true]{background:#1b3737;box-shadow:inset 3px 0 var(--lime);border-radius:6px}
+#queue button:hover{background:#162e30}
+#queue small{margin:0 0 3px}
+#queue span{float:right}
+#queue strong{color:var(--blue);font-weight:550}
+#queue em{color:var(--lime);font-style:normal}
+#scope{margin-top:8px}
+#totals{padding-top:20px;margin-top:22px;border-top:1px solid var(--line)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:24px;margin-top:12px}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:14px}
+th,td{text-align:right;border-bottom:1px solid var(--line);padding:7px 4px;vertical-align:top}
+th{font-weight:500;color:var(--soft)}th:first-child,td:first-child{text-align:left}
+td:nth-child(2){color:var(--blue)}td:nth-child(3){color:var(--lime)}
+summary{cursor:pointer;font-size:14px}
+details{margin-top:10px}details p,details div{margin-top:7px}
+footer{margin-top:18px}
+#guide{font-size:14px}
+#guide details{padding-left:12px}
+#matches{overflow-x:auto;margin-top:10px}
+#matches td,#matches th{white-space:nowrap}
+#matches button{padding:4px 8px;font-size:13px}
+#matches span{color:var(--blue)}#matches b{color:var(--lime)}
+#byRole h3{margin:20px 0 6px}
+[hidden]{display:none!important}
+@media(max-width:900px){
+ main,.grid{display:block}aside,.grid>div+div{margin-top:15px}
+ video{height:51vw}#queue{max-height:45vh}h1{font-size:20px}
+ #numbers{grid-template-columns:repeat(3,1fr);background:var(--base);gap:4px}#numbers b{font-size:18px}
+ #numbers div{padding:6px}#numbers div:nth-last-child(-n+2){display:none}
+ #versions b,button,select{font-size:13px}.controls button{padding:5px 7px}
+ th,td{font-size:12px}nav{gap:4px}#versions{gap:5px}
+}
+</style>
+<header><h1><mark>51</mark>Сверка действий</h1><div class="controls">
+<button id="table">К статистике ↓</button><button id="csv">Список в CSV</button></div></header>
+<nav>
+<select id="game" aria-label="Матч"></select>
+<select id="set" aria-label="Партия"></select>
+<select id="reference" aria-label="Разметка"></select>
+<select id="mode" aria-label="Прогноз"></select>
+</nav>
+<p id="source"></p>
+<div id="numbers"></div>
+<main>
+<div id="empty" hidden>Нет эпизодов с этими параметрами.</div><article>
+<div class="line"><h2 id="title"></h2><small id="score"></small></div>
+<video id="video" muted playsinline preload="metadata" aria-label="Исходная запись"></video>
+<div class="controls"><button id="toggle" aria-label="Пауза или пуск">▶</button>
+<input id="bar" type="range" min="0" max="1" step="any" value="0" aria-label="Позиция в розыгрыше">
+<span id="clock"></span><button id="full">⛶</button></div>
+<div class="controls">
+<button id="play" class="play">Повтор</button><button id="whole">Весь розыгрыш</button>
+<button data-step="-3">−3 с</button><button data-step="-.04">−0,04</button>
+<button data-step=".04">+0,04</button><button data-step="3">+3 с</button>
+<select id="speed" aria-label="Скорость"><option value=".25">×0,25</option><option value=".5">×0,5</option><option value="1" selected>×1</option></select>
+</div>
+<div id="versions"></div>
+<small id="status"></small><p id="note"></p>
+<div id="evidence"></div>
+<details><summary>Что означают эти оценки</summary><div id="guide"></div></details>
+</article>
+<aside>
+<div class="line"><h2>Эпизоды</h2><div class="controls"><small id="count"></small>
+<button id="prev" aria-label="Предыдущий эпизод">←</button><button id="next" aria-label="Следующий эпизод">→</button></div></div>
+<div id="scope" class="controls"><select id="group" aria-label="Подборка"></select>
+<select id="role" aria-label="Игровое действие"></select></div>
+<div id="queue"></div>
+<p>Кнопки ← и → под заголовком листают эпизоды. Стрелки на клавиатуре перематывают на 3 с, с Shift — на 5 с. Пробел ставит на паузу.</p>
+</aside>
+</main>
+<section id="totals">
+<div class="line"><h2>Статистика по выбранным матчам и партиям</h2>
+<div class="controls"><button id="export">Итоги в CSV</button><button id="back">К повторам ↑</button></div></div>
+<p id="scopeNote"></p>
+<div id="matches"></div>
+<div class="grid"><div id="stat"></div><div id="byRole"></div></div>
+<p id="quality"></p>
+<details><summary>Как сопоставлены действия</summary>
+<p>Внутри одного розыгрыша сопоставляем контакты по порядку и времени, без использования типа и оценки. В журнале вычитаем 1,68 с на запаздывание ручной записи. После сверки берём время видео. Пары с расхождением более 2 с выделены отдельно.</p>
+<p>Черновик включает явные касания хотя бы одного просмотра и совпавшие предположения о типе. Приоритет имеют известный тип, уверенность в касании, наличие и уверенность в оценке. При равенстве берём первый просмотр. В резерве остаются слабые одиночные версии. «С резервом» включает их в расчёт для сравнения. Ни один режим не меняет журнал.</p>
+<p>Оценки со знаком вопроса участвуют в этом сравнении как предположения. Пропущенный исход не даёт очко. Эффективность атаки скрыта, если есть неизвестные исходы. «Подробнее» означает, что в журнале атака осталась в игре, а прогноз уточняет продолжение. Такое совпадение не считается точным.</p>
+</details>
+</section>
+<script id="data" type="application/json">__GAMES__</script>
+<script>
+__SCOUTING__
+</script>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const games=JSON.parse($("data").textContent), video=$("video");
+const initial=new URLSearchParams(location.hash.slice(1));
+const kinds={missing:"Только в журнале",extra:"Только ИИ",grade:"Оценка",type:"Тип",unknown:"Нет оценки",detail:"Подробнее",exact:"Совпало",outside:"Вне разметки игры"};
+const categories={points:"Разница в очках",diff:"Все расхождения",basic:"Разный исход",pass:"Приём · плюс или ниже",type:"Разный тип",grade:"Разная оценка",
+  gap:"Пропущенные розыгрыши",detail:"Детализация атаки",unknown:"Без оценки ИИ",missing:"Только разметка",extra:"Только ИИ",sensitive:"Проверить время",
+  exact:"Совпало",all:"Все действия"};
+function add(parent,tag,text,cls=""){
+  const el=document.createElement(tag);el.className=cls;el.textContent=text;parent.append(el);return el;
+}
+function options(id,choices,selected){
+  const el=$(id);el.replaceChildren();
+  for(const [key,text] of choices)add(el,"option",text).value=key;
+  if(choices.some(([key])=>String(key)===selected))el.value=selected;
+}
+function time(t){
+  const n=Math.max(0,Math.round(t*100));
+  return Math.floor(n/6000)+":"+String(Math.floor(n/100)%60).padStart(2,"0")+","+String(n%100).padStart(2,"0");
+}
+const label=e=>e?Scouting.names[e.action]+" · "+(Scouting.results[e.action]?.[e.result]||"без оценки"):"Нет отметки";
+const point=e=>Boolean(e&&Scouting.isPoint(e));
+const pointDiff=x=>x.pointDiff;
+const gameOf=x=>games[x.index];
+const rowOf=x=>gameOf(x).rows.find(r=>r.id===x.rally);
+const title=x=>x.rally?"№"+x.rally.slice(1):"Вне розыгрыша";
+const ratio=(n,d)=>d?n+"/"+d+" · "+Math.round(100*n/d)+"%":"—";
+const refName=()=>$("reference").value==="log"?"Журнал":"После сверки";
+let items=[],list=[],current=null,stop=Infinity,pending=null;
+const keys=["game","set","reference","mode","group","role"];
+function hash(x){
+  const h=new URLSearchParams(keys.map(k=>[k,$(k).value]));
+  if(x)h.set("id",x.uid);
+  return "#"+h.toString();
+}
+function updateBar(){
+  const t=video.currentTime;
+  if(t>=stop){video.pause();stop=Infinity}
+  const b=$("bar");b.min=Math.min(+b.min,t);b.max=Math.max(+b.max,t);b.value=t;
+  $("clock").textContent=time(t);
+}
+function seek(t,play=false,end=Infinity){
+  video.pause();stop=end;
+  if(!video.readyState){pending=()=>seek(t,play,end);return}
+  pending=null;video.playbackRate=+$("speed").value;
+  video.currentTime=Math.max(0,Math.min(video.duration,t));
+  if(play)video.play().catch(()=>{});
+}
+function toggle(){
+  if(!current)return;
+  if(video.paused){stop=Infinity;video.play().catch(()=>{})}else video.pause();
+}
+video.onloadedmetadata=()=>{const fn=pending;pending=null;fn?.()};
+video.ontimeupdate=video.onseeked=updateBar;
+video.onplay=()=>{$("toggle").textContent="Ⅱ"};
+video.onpause=()=>{$("toggle").textContent="▶"};
+video.onerror=()=>{$("status").textContent="Не удалось открыть запись. Проверь локальный сервер проекта."};
+video.onclick=$("toggle").onclick=toggle;
+$("full").onclick=()=>video.requestFullscreen();
+$("bar").oninput=e=>seek(+e.target.value);
+$("speed").onchange=()=>{video.playbackRate=+$("speed").value};
+$("play").onclick=()=>seek(current.focus-2,true,current.focus+3);
+$("whole").onclick=()=>{const r=rowOf(current);seek(r.start-1.3,true,r.end+1.5)};
+function shift(d){if(current)seek(video.currentTime+d,!video.paused)}
+for(const b of document.querySelectorAll("[data-step]"))b.onclick=()=>shift(+b.dataset.step);
+document.addEventListener("keydown",ev=>{
+  if(ev.altKey||ev.ctrlKey||ev.metaKey||ev.target.matches("input,select"))return;
+  if(ev.key==="ArrowLeft"||ev.key==="ArrowRight")shift((ev.key==="ArrowLeft"?-1:1)*(ev.shiftKey?5:3));
+  else if(ev.code==="Space"){if(!ev.repeat)toggle()}else return;
+  ev.preventDefault();
+});
+function show(x,play=false){
+  current=x;
+  const g=gameOf(x),r=rowOf(x),pos=list.indexOf(x),q=$("queue");
+  const button=q.children[pos];
+  q.querySelector("[aria-current=true]")?.removeAttribute("aria-current");
+  button.setAttribute("aria-current","true");
+  q.scrollTop=Math.max(0,button.offsetTop-q.children[0].offsetTop-80);
+  $("count").textContent=(pos+1)+" / "+list.length;
+  $("title").textContent=title(x)+" · "+g.title;
+  $("score").textContent="Партия "+x.set+(r?"  ·  "+r.before.join("–")+" → "+r.after.join("–"):"");
+  $("prev").disabled=!pos;$("next").disabled=pos===list.length-1;
+  $("whole").disabled=!r;
+  $("bar").min=Math.max(0,Math.min(x.focus-2,r?.start??x.focus)-1.5);
+  $("bar").max=Math.max(x.focus+3,r?.end??x.focus)+1.5;
+  if(video.getAttribute("src")!==g.video){video.pause();pending=null;video.src=g.video;video.load()}
+  const cards=$("versions");cards.replaceChildren();
+  for(const [name,e] of [[refName(),x.human],["Прогноз ИИ",x.ai]]){
+    const c=add(cards,"div","");
+    add(c,"small",name+(e?"  /  "+time(e.time_s):""));
+    add(c,"b",label(e)+(e?.review?" ?":""));
+    if(e&&point(e))add(c,"small","Личное очко");
+  }
+  $("status").textContent=[x.gap?"В прогнозе нет действий за весь розыгрыш":x.kind==="missing"?"Нет в этом прогнозе":kinds[x.kind],
+    x.sensitive?"Проверь привязку по времени"+(x.delta!=null?" · разница "+Math.abs(x.delta).toFixed(2)+" с":""):"",
+    x.ai?.review?"ИИ сомневается":""].filter(Boolean).join("  /  ");
+  const info=g.notes?.[x.rally];
+  const relevant=info && x.focus===info[0];
+  $("note").textContent=relevant?info[1]:x.ai?.note||
+    "Открой весь розыгрыш, чтобы проверить, где было касание.";
+  const evidence=$("evidence");evidence.replaceChildren();
+  const votes=x.ai?.votes||[];
+  if(votes.length>1||r?.proposals.some(p=>p.reserve)){
+    const more=add(evidence,"details","");
+    add(more,"summary","Версии ИИ и резерв в этом розыгрыше");
+    for(const p of r.proposals)for(const v of p.votes){
+      const b=add(more,"button",time(v.time_s)+"  ·  "+({a:"ИИ 1",b:"ИИ 2",zoom:"Повтор"})[v.source]+
+        "  ·  "+label(v)+(p.reserve?"  ·  резерв":""));
+      b.onclick=()=>seek(v.time_s-1.8,true,v.time_s+2.5);
+      add(more,"p",v.note);
+    }
+  }
+  Scouting.showGuide($("guide"),[x.human,x.ai]);
+  history.replaceState(null,"",hash(x));
+  if(play)$("play").click();else seek(x.focus);
+}
+$("prev").onclick=()=>show(list[list.indexOf(current)-1],true);
+$("next").onclick=()=>show(list[list.indexOf(current)+1],true);
+function filter(target){
+  const role=$("role").value;
+  const subset=items.filter(x=>role==="any"||(role==="nonblock"?(x.human||x.ai).action!=="block":
+    x.human?.action===role||x.ai?.action===role));
+  const groups={};
+  const gaps=new Set();
+  for(const name of Object.keys(categories)){
+    groups[name]=subset.filter(x=>{
+      if(name==="all")return true;
+      if(name==="gap"){
+        const key=x.index+"-"+x.rally;
+        if(!x.gap||gaps.has(key))return false;
+        gaps.add(key);return true;
+      }
+      if(name==="diff")return x.kind!=="exact";
+      if(name==="basic")return x.basic===false;
+      if(name==="pass")return x.basic===false&&x.human.action==="reception";
+      if(name==="missing")return x.kind==="missing"||x.kind==="outside";
+      if(name==="points")return pointDiff(x);
+      return name==="sensitive"?x.sensitive:x.kind===name;
+    });
+  }
+  const picked=$("group").value||initial.get("group")||"diff";
+  options("group",Object.entries(categories).map(([k,v])=>[k,v+" · "+groups[k].length]),picked);
+  list=groups[$("group").value];
+  const q=$("queue");q.replaceChildren();
+  $("prev").disabled=$("next").disabled=true;
+  $("count").textContent="0";
+  for(const x of list){
+    const b=add(q,"button","");
+    const small=add(b,"small",title(x)+" · "+gameOf(x).title+" · "+time(x.focus));
+    add(small,"span",x.sensitive?"Проверить время":x.kind==="missing"?"Пропуск":kinds[x.kind],pointDiff(x)?"warn":"");
+    add(b,"strong",label(x.human));b.append("  →  ");
+    add(b,"em",label(x.ai)+(x.ai?.review?" ?":""));
+    b.onclick=()=>show(x);
+  }
+  $("empty").hidden=!!list.length;
+  document.querySelector("article").hidden=!list.length;
+  if(list.length)show(list.find(x=>x.uid===target)||list[0]);
+  else{
+    video.pause();pending=null;current=null;
+    history.replaceState(null,"",hash(null));
+    add(q,"p","В этой подборке нет эпизодов. Измени фильтры.");
+  }
+}
+function table(container,headers,rows){
+  const host=$(container);host.replaceChildren();
+  const t=add(host,"table","");
+  for(const [i,row] of [headers,...rows].entries()){
+    const tr=add(t,"tr","");
+    for(const cell of row)add(tr,i?"td":"th",cell);
+  }
+}
+function stats(){
+  const h=items.filter(x=>x.human),ai=items.filter(x=>x.ai),pairs=h.filter(x=>x.ai);
+  const same=pairs.filter(x=>x.human.action===x.ai.action);
+  const exact=items.filter(x=>x.kind==="exact");
+  const rallySet=xs=>new Set(xs.filter(x=>x.rally).map(x=>x.index+"-"+x.rally));
+  const ap=rallySet(ai.filter(x=>point(x.ai))),hp=rallySet(h.filter(x=>point(x.human)));
+  const hit=[...hp].filter(k=>ap.has(k)).length;
+  for(const x of items){
+    const key=x.index+"-"+x.rally;
+    x.pointDiff=(point(x.human)&&!ap.has(key))||(point(x.ai)&&!hp.has(key));
+  }
+  const nums=$("numbers");nums.replaceChildren();
+  const manualPoints=h.filter(x=>point(x.human)).length;
+  const difference=ai.filter(x=>point(x.ai)).length-manualPoints;
+  for(const [title,n] of [[refName()+" / ИИ",h.length+" / "+ai.length],["Совпал тип",ratio(same.length,pairs.length)],
+    ["Тип и оценка",ratio(exact.length,pairs.length)],["Общие очки",hit+" из "+h.filter(x=>point(x.human)).length],
+    ["Разница в очках",difference>0?"+"+difference:difference]]){
+    const div=add(nums,"div","");add(div,"small",title);add(div,"b",n);
+  }
+  function metrics(field){
+    const xs=items.map(x=>x[field]).filter(Boolean);
+    const parsed=xs.filter(x=>x.action!=="other").map(e=>({...e,grade_status:e.result==null?"check":"likely"}));
+    const s=Scouting.stats(parsed);
+    const a=s.attack,r=s.reception,d=s.defense,t=s.serve;
+    return [xs.length,rallySet(items.filter(x=>x[field])).size,s.points,a.total,ratio(a.kill,a.total),a.pending?"Есть без оценки":ratio(a.kill-a.losses,a.total),
+      a.blocked+" / "+a.error,r.total,ratio(r.positive,r.total-r.pending),ratio(r.options,r.total-r.pending),
+      t.total,t.ace+" / "+t.error,d.total,d.perfect+" / "+d.positive,s.set.total,s.freeball.total,
+      s.free_return.total,s.cover.total+" / "+s.save.total,s.block.total,s.block.point,xs.filter(e=>e.result==null).length];
+  }
+  const man=metrics("human"),model=metrics("ai");
+  const names=["Действия","Розыгрыши с участием","Личные очки","Атаки","Реализация","Эффективность","Проигран блок / ошибка","Приёмы","Приём # и +",
+    "Есть выбор #, + и !","Подачи","Эйсы / ошибки","Защита","Довёл / создал атаку","Передачи","Свободные мячи","Перекидки","Страховки / спасения","Блоки","Очки на блоке","Без оценки"];
+  table("stat",["Показатель",refName(),"ИИ"],names.map((n,i)=>[n,man[i],model[i]]));
+  const body=[];
+  for(const [code,name] of Object.entries(Scouting.names)){
+    const count=(arr,field="human")=>arr.filter(x=>x[field]?.action===code).length;
+    if(count(h)||count(ai,"ai"))body.push([name,count(h),count(ai,"ai"),count(pairs),count(same),count(exact)]);
+  }
+  body.push(["Всего",h.length,ai.length,pairs.length,same.length,exact.length]);
+  table("byRole",["Действие",refName(),"ИИ","Пар","Тип","Точно"],body);
+  const host=$("byRole");
+  add(host,"p","Строки по типу в разметке. «Пар» — удалось сопоставить по времени. «Тип» — совпало действие. «Точно» — совпал и результат.");
+  add(host,"h3","Совпадение основного исхода");
+  for(const [role,meaning] of [["attack","Очко, проигрыш или продолжение"],["serve","Эйс, ошибка или продолжение"],
+    ["reception","Приём # или + против остальных"],["defense","Своим, за сетку или ошибка"]]){
+    const subset=same.filter(x=>x.human.action===role&&x.basic!=null);
+    if(!subset.length)continue;
+    const line=add(host,"div","","line");add(line,"span",Scouting.names[role]);
+    add(line,"b",ratio(subset.filter(x=>x.basic).length,subset.length));
+    add(host,"small",meaning);
+  }
+  add(host,"p","Только когда тип совпал и у обеих сторон есть оценка. Пропуски и лишние отметки в эти доли не входят.");
+  add(host,"h3","Откуда разница");
+  const manual=rallySet(h),modelRallies=rallySet(ai);
+  const participation=add(host,"div","","line");
+  add(participation,"span","Найдено розыгрышей с участием");
+  add(participation,"b",ratio([...manual].filter(k=>modelRallies.has(k)).length,manual.size));
+  for(const [txt,n] of [["Без пары в прогнозе",h.length-pairs.length],["Без пары в разметке",ai.length-pairs.length],
+    ["Не совпал тип",pairs.length-same.length],["Продолжение атаки уточнено",items.filter(x=>x.kind==="detail").length],
+    ["Пары с сомнительным временем",pairs.filter(x=>x.sensitive).length],["Требуют проверки в прогнозе",ai.filter(x=>x.ai.review).length]]){
+    const line=add(host,"div","","line");add(line,"span",txt);add(line,"b",n);
+  }
+  $("scopeNote").textContent=refName()+" → ИИ. Фильтры списка эпизодов не меняют итоги. Прогноз включает предварительные оценки. В доле хороших приёмов учтены только оценённые приёмы подачи.";
+  $("quality").textContent="Участие засчитано, если в розыгрыше есть хотя бы одно действие. Оно может отличаться от записи в журнале. Личные очки сравниваются по розыгрышам. Действия без пары могут быть пропуском любой стороны или следствием разной шкалы.";
+  const matches=$("matches");matches.replaceChildren();
+  const t=add(matches,"table",""),head=add(t,"tr","");
+  for(const text of ["Матч","Очки","Атаки · выиграно","Приём # и +","Совпал тип","Тип и оценка"])add(head,"th",text);
+  for(const index of new Set(items.map(x=>x.index))){
+    const part=items.filter(x=>x.index===index);
+    const tr=add(t,"tr","");
+    const btn=add(add(tr,"td",""),"button",games[index].title);
+    btn.onclick=()=>{$("game").value=index;refresh();$("group").value="diff";$("role").value="any";filter();window.scrollTo(0,0)};
+    const perSide=["human","ai"].map(key=>{
+      const es=part.map(x=>x[key]).filter(Boolean);
+      const attacks=es.filter(e=>e.action==="attack");
+      const passes=es.filter(e=>e.action==="reception"&&e.result!=null);
+      return [es.filter(point).length,
+        attacks.length?attacks.filter(point).length+"/"+attacks.length:"—",
+        passes.length?passes.filter(e=>["perfect","positive"].includes(e.result)).length+"/"+passes.length:"—"];
+    });
+    for(let i=0;i<3;i++){
+      const td=add(tr,"td","");add(td,"span",perSide[0][i]);td.append(" → ");add(td,"b",perSide[1][i]);
+    }
+    const linked=part.filter(x=>x.human&&x.ai);
+    add(tr,"td",ratio(linked.filter(x=>x.ai.action===x.human.action).length,linked.length));
+    add(tr,"td",ratio(linked.filter(x=>x.kind==="exact").length,linked.length));
+  }
+}
+function refresh(target,init=false){
+  const choice=$("game").value;
+  const included=games.filter((g,i)=>choice==="all"||String(i)===choice);
+  const changed=included.some(g=>g.checks.revised);
+  const refs=[["log","Исходный журнал"]];
+  if(changed)refs.push(["revised","После сверки"]);
+  options("reference",refs,init?initial.get("reference"):$("reference").value);
+  const ref=$("reference").value;
+  const eligible=included.filter(g=>g.checks[ref]);
+  const modes=[["draft","Черновик ИИ"],["all","С резервом"],["a","Только ИИ 1"]];
+  if(eligible.every(g=>g.paired))modes.push(["b","Только ИИ 2"]);
+  options("mode",modes,init?initial.get("mode"):$("mode").value);
+  const sets=[...new Set(eligible.flatMap(g=>g.rows.map(r=>r.set)))].sort();
+  options("set",[["all","Все партии"],...sets.map(s=>[s,"Партия "+s])],init?initial.get("set"):$("set").value);
+  items=[];
+  const set=$("set").value;
+  for(const g of eligible){
+    const index=games.indexOf(g);
+    for(const [i,x] of g.checks[ref][$("mode").value].items.entries()){
+      if(set!=="all"&&String(x.set)!==set)continue;
+      const replay=g.notes?.[x.rally]?.[0];
+      const focus=Math.abs(replay-x.focus)<2.1?replay:x.focus;
+      items.push({...x,focus,index,uid:index+"-"+(x.rally||"out")+"-"+x.ordinal+(x.rally?"":"-"+i)});
+    }
+  }
+  const visible=eligible.filter(g=>set==="all"||g.rows.some(r=>String(r.set)===set));
+  $("source").textContent=(visible.length===1?(visible[0].origin||(visible[0].paired?"Два просмотра":"Один просмотр")):
+    "Матчи — "+visible.length+" · с двумя просмотрами — "+visible.filter(g=>g.paired).length)+
+    (ref==="revised"?" · "+(visible.length===1?visible[0].revision:"Только матчи с решениями игрока. Сверка частичная."):"")+
+    " · Синим показана разметка, зелёным — гипотеза ИИ. Сезонная таблица не меняется.";
+  stats(); filter(target);
+}
+function download(name,rows){
+  const escape=value=>'"'+String(value).replace(/^[=+@\-\t\r]/,"'$&").replaceAll('"','""')+'"';
+  const csv=rows.map(row=>row.map(escape).join(";")).join("\r\n");
+  const a=document.createElement("a");a.href=URL.createObjectURL(new Blob(["\ufeff"+csv],{type:"text/csv;charset=utf-8"}));
+  a.download="volleytag-"+name+".csv";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+}
+$("csv").onclick=()=>{
+  const header=["Матч","Партия","Розыгрыш","Момент, с",refName(),"ИИ","Расхождение","Время сомнительно","ИИ сомневается","Повтор"];
+  const rows=list.map(x=>[gameOf(x).title,x.set,x.rally||"",String(x.focus).replace(".",","),label(x.human),label(x.ai),
+    kinds[x.kind],x.sensitive?"да":"",x.ai?.review?"да":"",location.href.split("#")[0]+hash(x)]);
+  download($("group").value,[header,...rows]);
+};
+$("export").onclick=()=>{
+  const rows=[["game","set","reference","mode"].map(id=>$(id).selectedOptions[0].textContent)];
+  for(const id of ["matches","stat","byRole"]){
+    rows.push([]);
+    for(const tr of $(id).querySelectorAll("tr"))rows.push(Array.from(tr.cells,c=>c.textContent));
+  }
+  download("stats",rows);
+};
+$("table").onclick=()=>$("totals").scrollIntoView();
+$("back").onclick=()=>window.scrollTo(0,0);
+options("game",[["all","Все матчи"],...games.map((g,i)=>[i,g.title])],initial.get("game"));
+options("role",[["any","Все действия"],["nonblock","Кроме блоков"],...Object.entries(Scouting.names)],initial.get("role"));
+for(const id of keys)$(id).onchange=()=>["group","role"].includes(id)?filter():refresh();
+refresh(initial.get("id"),true);
+if(initial.get("stats")==="1")$("table").click();
+window.addEventListener("hashchange",()=>location.reload());
+</script>
+</html>
