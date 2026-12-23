@@ -43,21 +43,26 @@ def discrepancies(games):
 
 
 def build_points(games, folder):
-    items = discrepancies(games)
+    return build_queue(discrepancies(games), folder)
+
+
+def build_queue(items, folder, *, reception=False):
     if not items:
         return None
+    if len({item["key"] for item in items}) != len(items):
+        raise ValueError("Duplicate replay key")
     local(folder)
     for item in items:
         video = unquote(item["video"])
         if not video.startswith("/vision/runs/") or local(Path(video[1:]), ".mp4") != video[1:]:
             raise ValueError("Expected a private match video")
-    batch = sha256(encode(items).encode()).hexdigest()
-    data = dict(batch=batch, items=items)
+    batch = sha256(encode(["reception", items] if reception else items).encode()).hexdigest()
+    data = dict(batch=batch, items=items, reception=reception)
     state = dict(batch=batch, answers={}, revision=0)
-    page = folder/"points.html"
-    answers = folder/"point-answers.json"
+    page = folder/("receptions.html" if reception else "points.html")
+    answers = folder/("reception-answers.json" if reception else "point-answers.json")
     if page.exists() or answers.exists():
-        raise FileExistsError("Use the existing point review or a new audit directory")
+        raise FileExistsError("Use the existing review or a new audit directory")
     template = (WEB/"point-review.html").read_text(encoding="utf-8")
     save_once(answers, encode(state))
     save_once(page, template.replace("__QUEUE__", encode(data)))

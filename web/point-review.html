@@ -75,10 +75,18 @@ p{margin:12px 0;color:var(--soft);font-size:14px}
 <script>
 "use strict";
 const $=id=>document.getElementById(id);
-const {batch,items}=JSON.parse($("queue").textContent);
+const {batch,items,reception}=JSON.parse($("queue").textContent);
 const video=$("video"),bar=$("bar"),choices=[...$("answers").children];
-const labels={yes:"Да, моё",no:"Нет, не моё",unclear:"Не уверен"};
-const path=decodeURIComponent(new URL("point-answers.json",location.href).pathname.slice(1));
+const category=reception?"Приём подачи":"Личные очки";
+if(reception){
+  document.title=category+" · VolleyTag";
+  $("card").querySelector("h1").textContent="Ты принял эту подачу?";
+  choices[0].textContent="Да, принял";
+  choices[1].textContent="Нет, не я";
+}
+const labels=Object.fromEntries(choices.map(b=>[b.dataset.value,b.textContent]));
+const answersFile=reception?"reception-answers.json":"point-answers.json";
+const path=decodeURIComponent(new URL(answersFile,location.href).pathname.slice(1));
 let index=-1,state,saving=false,ready=false,slow=false,from,end,mark,blocked=false;
 const steps=items.map((item,i)=>{
   const button=document.createElement("button");
@@ -125,7 +133,7 @@ function show(i,notice=""){
   $("card").hidden=i===-1;
   buttons();
   if(i===-1){
-    $("where").textContent="Личные очки";
+    $("where").textContent=category;
     status("");return;
   }
   const item=items[i],answer=state.answers[item.key];
@@ -187,7 +195,7 @@ document.onkeydown=e=>{
   e.preventDefault();
 };
 async function readState(){
-  const response=await fetch("point-answers.json",{cache:"no-store"});
+  const response=await fetch(answersFile,{cache:"no-store"});
   if(!response.ok)throw Error();
   const data=await response.json();
   if(data.batch!==batch||!Number.isSafeInteger(data.revision)||data.revision<0||
@@ -236,7 +244,7 @@ async function init(){
     state=await readState();
     show(next());
   }catch{
-    $("where").textContent="Личные очки";
+    $("where").textContent=category;
     status("Не удалось загрузить ответы. Открой ссылку через локальный сервер.",true);
   }
 }
