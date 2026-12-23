@@ -228,7 +228,7 @@ function zoom(value){
 }
 function recenter(){
   const x=current,box=x.box;
-  focus=x.refined?{x:x.evidence.x,y:x.evidence.y}:box?
+  focus=x.refined||x.sweep?{x:x.evidence.x,y:x.evidence.y}:box?
     {x:(box[0]+box[2])/2,y:box[1]+(box[3]-box[1])*.25}:{x:v.videoWidth/2,y:v.videoHeight/2};
 }
 function replay(){
@@ -275,11 +275,11 @@ function show(x,btn){
   $("scrub").min=Math.max(0,Math.min(x.time_s-3,row.start-1.6));
   $("scrub").max=Math.max(x.time_s+3,row.end+.9);
   recenter();
-  zoom((x.block_review||x.block)&&x.refined?zoomChoice:1);
+  zoom((x.block_review||x.block)&&(x.refined||x.sweep)?zoomChoice:1);
   verdict();
-  const title="№"+x.rally.slice(1)+" · отметка "+x.id.split("-")[1]+" · партия "+row.set;
+  const title="№"+x.rally.slice(1)+" · "+(x.sweep?"":"отметка "+x.id.split("-")[1]+" · ")+"партия "+row.set;
   $("title").textContent=title;
-  const hint=x.block?"Возможный блок":x.block_review?"Блок на доп. просмотре":"";
+  const hint=x.sweep?"Мяч у сетки":x.block?"Возможный блок":x.block_review?"Блок на доп. просмотре":"";
   $("info").textContent=[hint,answer(x)?"Твой ответ — "+labels[answer(x)].toLowerCase():""]
     .filter(Boolean).join("  /  ");
   $("list").querySelector(".chosen")?.classList.remove("chosen");
@@ -291,9 +291,9 @@ function show(x,btn){
     line(b,"b",clock(t));
     return b;
   }
-  mark("Исходное",x.t);
+  if(!x.sweep)mark("Исходное",x.t);
   if(data.legacy)mark("Поправка",x.center);
-  const main=mark(x.refined?"По мячу":"Без уточнения",x.time_s);
+  const main=mark(x.sweep?"Центр повтора":x.refined?"По мячу":"Без уточнения",x.time_s);
   if(Number.isFinite(ref(x)))mark("Сверка",ref(x));
   $("strip").replaceChildren();
   for(const [t,encoded] of frames[x.id]){
@@ -304,6 +304,7 @@ function show(x,btn){
     b.prepend(img);
   }
   let text=x.refined?"Найден излом траектории.":"Надёжного излома нет. Время оставлено без уточнения по мячу.";
+  if(x.sweep)text="У сетки найдено движение рядом с предполагаемой позицией №51. Проверь весь повтор.";
   if(x.block_review||x.block)text+=" Чья рука коснулась мяча, автоматически не определяем.";
   if(Number.isFinite(ref(x)))text+=" Расхождение с покадровым ориентиром было "+ms(Math.abs(x.t-ref(x)))+
     ", стало "+ms(Math.abs(x.time_s-ref(x)))+".";
@@ -324,6 +325,8 @@ function select(name,group,filter,target){
       block.filter(x=>answer(x)==="no").length+" без касания · "+
       block.filter(x=>!["yes","no"].includes(answer(x))).length+" без точного ответа");
     line(note,"div","Прежние ответы на спорные отметки. В списке все возможные блоки.");
+  }else if(group===block && sweep){
+    note.textContent="Оцени только своё касание на блоке в этом повторе. Если рука закрыта и ты не уверен, нажми «Не видно». Ответы не меняют статистику.";
   }else if(group===block){
     note.textContent="Проверь этот момент. «Нет» относится только к одной отметке. Журнал и подборка не изменятся.";
   }else if(group.some(x=>Number.isFinite(ref(x))) && group!==items){
@@ -342,8 +345,8 @@ function select(name,group,filter,target){
     else if(x.block_review||x.block)status ||= "Возможный блок";
     b.classList.toggle("done",group===block&&decisions.has(x.id));
     line(b,"span",status).className=answer(x)==="yes"?"yes":miss(x)?"warn":"";
-    line(b,"strong","№"+x.id.slice(1).replace("-", " · "));
-    line(b,"small",clock(x.time_s)+"  ·  "+(x.refined?"по мячу":"без уточнения"));
+    line(b,"strong","№"+(x.sweep?x.rally.slice(1):x.id.slice(1).replace("-", " · ")));
+    line(b,"small",clock(x.time_s)+"  ·  "+(x.sweep?"у сетки":x.refined?"по мячу":"без уточнения"));
     if(x===target)selected=b;
   }
   const b=selected || $("list").firstElementChild;
@@ -415,14 +418,16 @@ $("summary").textContent=timeline.length+" розыгрышей  /  "+items.leng
   (comparison?"  /  сверка":"");
 let target=items.find(x=>x.id===location.hash.slice(1));
 let first;
-for(const [name,group] of [["Возможные блоки",block],["Сверка времени",timed],["Ошибка > 0,1 с",timed.filter(miss)],["Все отметки",items]]){
+const sweep=Number.isInteger(data.sweep_count);
+if(sweep)document.title=document.querySelector("h1").lastChild.textContent=" Новые эпизоды у сетки";
+for(const [name,group] of [[sweep?"Вне повторов блока":"Возможные блоки",block],["Сверка времени",timed],["Ошибка > 0,1 с",timed.filter(miss)],["Все отметки",sweep?[]:items]]){
   if(!group.length)continue;
   const b=button($("filters"),name+" · "+group.length,b=>select(name,group,b,target));
   if(!first && (!target || group.includes(target)))first=b;
 }
 if(first)first.click();
 else{
-  $("caption").textContent="В выбранном разборе нет отметок времени.";
+  $("caption").textContent=sweep?"Новых эпизодов вне прежних повторов не найдено.":"В выбранном разборе нет отметок времени.";
   document.querySelectorAll("article button,article input").forEach(el=>{el.disabled=true});
 }
 target=null;

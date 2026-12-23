@@ -192,7 +192,7 @@ def strip(reader, item):
     w, h = int(cap.get(3)), int(cap.get(4))
     box = item["box"]
     side = min(w, h, max(360, round((box[3]-box[1])*2)) if box else w)
-    if item["refined"]:
+    if item["refined"] or item.get("sweep"):
         x, y = item["evidence"]["x"], item["evidence"]["y"]
     elif box:
         x, y = (box[0]+box[2])/2, box[1]+(box[3]-box[1])*.25
