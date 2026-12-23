@@ -30,6 +30,44 @@ def samples(*people, straight=False):
 
 
 class ContactTests(unittest.TestCase):
+    def test_all_block_hypotheses_including_replays_and_missing_tracks(self):
+        rows = [dict(id="r1", start=1, end=9, decision="review"),
+                dict(id="r2", start=10, end=15, decision="keep")]
+        items = [dict(id="r1-1", rally="r1", t=2, block=True, block_score=0),
+                 dict(id="r1-2", rally="r1", t=4, block=False),
+                 dict(id="r2-1", rally="r2", t=11, block=False)]
+        before = deepcopy((rows, items))
+
+        def block(t):
+            return dict(action="block", time_s=t, status="check")
+
+        views = {"r1": [[], [], [block(4.05)]], "r2": [[], [], []]}
+        pair = {"r1": dict(events=[block(2.1), block(6.1), block(6.3)])}
+        plain = {"r1": dict(events=[block(6.25)])}
+        review = contact.block_review(items, rows, views, [pair, plain])
+        self.assertEqual((rows, items), before)
+        self.assertEqual([x["id"] for x in review if x["block_review"]],
+                         ["r1-1", "r1-2", "r1-b1", "r1-b2"])
+        self.assertEqual(review[-1]["id"], "r2-1")
+        self.assertEqual(review[1]["t"], 4)
+        self.assertEqual(review[3]["block_votes"], [6.3, 6.25])
+        self.assertTrue(review[2]["review_only"])
+        self.assertTrue(contact.block_review(items, rows, views)[0]["block_review"])
+        with self.assertRaises(ValueError):
+            contact.block_review(items, rows, views, [{"r1": dict(events=[block(11)])}])
+
+    def test_optional_views_are_cache_only(self):
+        folder = Path("morning")
+        self.assertEqual(contact.cached_checks(folder, None, None, False, False), [])
+        row = dict(id="r1", decision="review", reason="uncertain")
+        with (patch.object(contact, "read", return_value={"hints": "team"}),
+              patch.object(contact, "review_data", return_value=dict(rows=[row])),
+              patch.object(contact, "guided", return_value={}) as guided,
+              patch.object(contact, "plain_control", return_value={}) as plain):
+            self.assertEqual(contact.cached_checks(folder, "cache", "video", True, True), [{}, {}])
+            for fn in (guided, plain):
+                fn.assert_called_once_with([row], "video", "team", "cache", cached_only=True)
+
     def test_clock_origin(self):
         raw = (b'{"streams":[{"start_time":"1.08","r_frame_rate":"25","avg_frame_rate":"25"}],'
                b'"format":{"start_time":"1"}}')

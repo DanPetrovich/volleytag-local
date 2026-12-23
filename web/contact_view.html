@@ -19,7 +19,20 @@ button[aria-pressed=true],#play{background:var(--mint);color:var(--bg)}
 main{display:grid;grid-template-columns:minmax(0,1fr) 306px;gap:23px;margin-top:16px}
 aside{min-width:0}article{min-width:0}
 .bar{margin-bottom:10px;justify-content:space-between}
-video{width:100%;height:min(45vh,43vw);object-fit:contain;display:block;background:#02090a;border-radius:10px}
+#stage{overflow:hidden;height:min(41vh,41vw);background:#02090a;border-radius:10px;position:relative}
+video{width:100%;height:100%;object-fit:contain;display:block;cursor:pointer;transform-origin:0 0}
+#stage:fullscreen{height:100vh}
+#stage:fullscreen #dock{position:absolute;bottom:0;background:#081719de;width:100%;padding:8px}
+#dock{display:flex;align-items:center;gap:8px;margin:6px 0}
+#dock button,.row button,#decide button{padding:6px 9px}
+#scrub{flex:1;min-width:40px;accent-color:var(--mint);cursor:pointer}
+#speed,#zoom{display:flex;gap:3px}
+#zoom{margin-left:auto}
+#decide:not([hidden]){display:flex;flex-wrap:wrap;gap:5px;margin:10px 0}
+#verdict{width:100%;color:var(--faint);font-size:13px}
+#download{font-weight:400;background:transparent}
+#list button.done{opacity:.73}
+#list button.chosen{opacity:1}
 .row{margin:9px 0}
 #clock{font-variant-numeric:tabular-nums;margin-left:auto;color:var(--cyan)}
 #marks,#strip{display:flex;gap:6px;margin:9px 0}
@@ -31,7 +44,7 @@ video{width:100%;height:min(45vh,43vw);object-fit:contain;display:block;backgrou
 #strip button{padding:0 0 3px;overflow:hidden;font-size:12px;color:var(--faint)}
 #strip img{width:100%;max-height:17vh;object-fit:cover;display:block;margin-bottom:3px}
 #strip button.chosen{border-color:var(--mint);color:var(--mint)}
-#list{max-height:74vh;overflow-y:auto;scrollbar-color:#466166 var(--bg)}
+#list{max-height:59vh;overflow-y:auto;scrollbar-color:#466166 var(--bg)}
 #list button{display:block;text-align:left;width:100%;padding:10px 12px;background:transparent;
   font-size:15px;border-color:transparent;border-bottom-color:var(--line);border-radius:0}
 #list button.chosen{background:#183438;border-radius:7px;box-shadow:inset 3px 0 var(--mint)}
@@ -42,7 +55,9 @@ video{width:100%;height:min(45vh,43vw);object-fit:contain;display:block;backgrou
 #finding b{color:var(--fg)}
 #info{font-size:14px;color:var(--faint)}
 @media(max-width:850px){
- main{display:block}aside{margin-top:20px}video{height:52vw}
+ main{display:block}aside{margin-top:20px}#stage{height:52vw}
+ #dock,.row{gap:4px}#dock button,.row button{padding:6px}
+ #zoom{margin-left:0}#clock{font-size:13px}
  #list{max-height:48vh}button{padding:7px;font-size:13px}
  #marks button,#strip button{font-size:11px}#marks b{font-size:12px}
  #strip,#marks{gap:3px}#summary{font-size:13px}
@@ -53,19 +68,40 @@ video{width:100%;height:min(45vh,43vw);object-fit:contain;display:block;backgrou
 <main>
 <article>
   <div class="bar"><h2 id="title"></h2><span id="info"></span></div>
-  <video id="video" playsinline muted controls preload="metadata"></video>
+  <div id="stage">
+    <video id="video" playsinline muted preload="metadata" aria-label="Видео матча"></video>
+    <div id="dock">
+      <button id="toggle" aria-label="Пуск или пауза">▶</button>
+      <input id="scrub" type="range" min="0" max="1" step="any" value="0" aria-label="Время внутри розыгрыша">
+      <span id="clock"></span><button id="full" aria-label="Во весь экран">⛶</button>
+    </div>
+  </div>
+  <div id="under"></div>
   <div class="row">
-    <button id="play">Повтор ×0,5</button><button id="whole">Весь розыгрыш</button>
+    <button id="play">Повтор 3 с</button><button id="whole">Весь розыгрыш</button>
+    <span id="speed" aria-label="Скорость"></span><span id="zoom" aria-label="Приближение"></span>
+  </div>
+  <div class="row">
+    <button data-step="-5">−5 с</button><button data-step="-3">−3 с</button>
     <button id="prev" aria-label="Предыдущий кадр">−1 кадр</button>
-    <button id="next" aria-label="Следующий кадр">+1 кадр</button><span id="clock"></span>
+    <button id="next" aria-label="Следующий кадр">+1 кадр</button>
+    <button data-step="3">+3 с</button><button data-step="5">+5 с</button>
   </div>
   <div id="marks"></div>
   <div id="strip"></div>
   <p id="caption"></p>
+  <small>← → на 3 с · Shift и стрелки на 5 с · пробел для паузы · при увеличении перетащи видео</small>
 </article>
 <aside>
   <div class="bar"><h2 id="side"></h2><small id="count"></small></div>
   <div id="finding"></div>
+  <p id="budget"></p>
+  <div id="decide" hidden>
+    <div id="verdict"></div>
+    <button data-answer="yes">Да</button><button data-answer="no">Нет</button>
+    <button data-answer="unclear">Не видно</button>
+    <button id="download" title="Скачать ответы на этом устройстве">↓ JSON</button>
+  </div>
   <div id="list"></div>
 </aside>
 </main>
@@ -82,7 +118,7 @@ const answer=x=>comparison?.answers[x.id];
 const ref=x=>comparison?.refs[x.id];
 const timed=items.filter(x=>Number.isFinite(ref(x)));
 const miss=x=>Math.abs(ref(x)-x.time_s)>.1000001;
-const block=items.filter(x=>x.block && (!comparison || ["yes","no"].includes(answer(x))));
+const block=items.filter(x=>x.block_review || x.block);
 const labels={yes:"Касание",no:"Без касания",unclear:"Неясно"};
 const ms=t=>Math.round(t*1000)+" мс";
 function clock(t){
@@ -102,16 +138,132 @@ function line(parent,tag,text){
   parent.append(el);
   return el;
 }
-let current, stopAt=Infinity, pending=null;
-function seek(t,play=false,rate=1,stop=Infinity){
+let current, stopAt=Infinity, pending=null, speed=.5, scale=1, zoomChoice=2, animation;
+let focus, drag, moved=false;
+const clamp=(x,lo,hi)=>Math.max(lo,Math.min(x,hi));
+const storageKey="volleytag:blocks:v1:"+JSON.stringify([data.video_sha256||data.video,
+  block.map(x=>[x.id,x.t,x.time_s])]);
+const decisions=new Map();
+let persistent=true;
+if(!comparison){
+  try{
+    const saved=JSON.parse(localStorage.getItem(storageKey)||"{}");
+    for(const x of block)if(Object.hasOwn(labels,saved[x.id]))decisions.set(x.id,saved[x.id]);
+  }catch{persistent=false}
+}
+function verdict(){
+  if($("decide").hidden)return;
+  const decision=decisions.get(current.id);
+  $("verdict").textContent="Было касание на блоке?  ·  "+decisions.size+"/"+block.length+
+    (persistent?" · в этом браузере":" · только в этой вкладке, скачай JSON");
+  for(const b of document.querySelectorAll("[data-answer]")){
+    b.setAttribute("aria-pressed",String(decision===b.dataset.answer));
+  }
+}
+function frameTime(){
+  return offset+Math.floor((v.currentTime-offset)*fps+1e-5)/fps;
+}
+function update(){
+  const t=frameTime(),bar=$("scrub");
+  $("clock").textContent=clock(Math.max(t,0));
+  if(t<+bar.min)bar.min=Math.max(0,t);
+  if(t>+bar.max)bar.max=t;
+  bar.value=t;
+  if(v.currentTime>=stopAt){v.pause();stopAt=Infinity}
+}
+function seek(t,play=false,stop=Infinity){
   v.pause();
   stopAt=stop;
-  if(!v.readyState){pending=()=>seek(t,play,rate,stop);return}
-  v.playbackRate=rate;
+  if(!v.readyState){pending=()=>seek(t,play,stop);return}
+  v.playbackRate=speed;
   const frame=Math.round((t-offset)*fps+1e-7);
   v.currentTime=Math.max(0,Math.min(v.duration,offset+(frame+.25)/fps));
   if(play)v.play().catch(()=>{});
 }
+function shift(seconds){
+  seek(frameTime()+seconds,!v.paused);
+}
+function toggle(){
+  if(v.paused){stopAt=Infinity;v.play().catch(()=>{})}
+  else v.pause();
+}
+function buttons(id,value){
+  for(const b of $(id).children)b.setAttribute("aria-pressed",String(+b.value===value));
+}
+function rate(value){
+  try{v.playbackRate=value}
+  catch{
+    $("speed").querySelector('[value="'+value+'"]').disabled=true;
+    return;
+  }
+  speed=value;
+  buttons("speed",speed);
+  if(current)budget();
+}
+function budget(){
+  const count=block.length;
+  const seconds=Math.round(3*count/speed);
+  $("budget").textContent="Все повторы при ×"+String(speed).replace(".",",")+" займут "+
+    Math.floor(seconds/60)+" мин "+seconds%60+" с без пауз.";
+}
+function transform(){
+  if(!v.videoWidth||!focus)return;
+  const w=v.clientWidth,h=v.clientHeight;
+  const ratio=Math.min(w/v.videoWidth,h/v.videoHeight);
+  function pan(size,source,center){
+    const length=source*ratio;
+    const padding=(size-length)/2;
+    if(length*scale<=size)return size*(1-scale)/2;
+    return clamp(size/2-(padding+center*ratio)*scale,size-(padding+length)*scale,-padding*scale);
+  }
+  const dx=pan(w,v.videoWidth,focus.x),dy=pan(h,v.videoHeight,focus.y);
+  v.style.transform="translate("+dx+"px,"+dy+"px) scale("+scale+")";
+}
+function zoom(value){
+  scale=value;
+  buttons("zoom",value);
+  v.style.touchAction=value===1?"auto":"none";
+  v.style.cursor=value===1?"pointer":"grab";
+  transform();
+}
+function recenter(){
+  const x=current,box=x.box;
+  focus=x.refined?{x:x.evidence.x,y:x.evidence.y}:box?
+    {x:(box[0]+box[2])/2,y:box[1]+(box[3]-box[1])*.25}:{x:v.videoWidth/2,y:v.videoHeight/2};
+}
+function replay(){
+  seek(current.time_s-1.5,true,current.time_s+1.5);
+}
+function frame(delta){seek(frameTime()+delta/fps)}
+v.onpointerdown=e=>{
+  moved=false;
+  if(scale===1||!focus)return;
+  v.setPointerCapture(e.pointerId);
+  drag={x:e.clientX,y:e.clientY,origin:focus};
+};
+v.onpointermove=e=>{
+  if(!drag)return;
+  const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
+  if(Math.abs(dx)+Math.abs(dy)<5)return;
+  moved=true;
+  const ratio=Math.min(v.clientWidth/v.videoWidth,v.clientHeight/v.videoHeight)*scale;
+  focus={x:clamp(drag.origin.x-dx/ratio,0,v.videoWidth),y:clamp(drag.origin.y-dy/ratio,0,v.videoHeight)};
+  transform();
+};
+v.onlostpointercapture=()=>{drag=null};
+v.onclick=()=>{if(!moved)toggle()};
+new ResizeObserver(transform).observe(v);
+for(const value of [.1,.25,.5,1]){
+  button($("speed"),"×"+String(value).replace(".",","),()=>rate(value)).value=value;
+}
+for(const value of [1,2,4]){
+  button($("zoom"),value===1?"Общий":"Зум ×"+value,()=>{
+    zoomChoice=value;
+    recenter();
+    zoom(value);
+  }).value=value;
+}
+rate(speed);
 function jump(t,b){
   document.querySelectorAll(".chosen:not(#list button)").forEach(el=>el.classList.remove("chosen"));
   b.classList.add("chosen");
@@ -120,10 +272,15 @@ function jump(t,b){
 function show(x,btn){
   current=x;
   const row=byRally.get(x.rally);
+  $("scrub").min=Math.max(0,Math.min(x.time_s-3,row.start-1.6));
+  $("scrub").max=Math.max(x.time_s+3,row.end+.9);
+  recenter();
+  zoom((x.block_review||x.block)&&x.refined?zoomChoice:1);
+  verdict();
   const title="№"+x.rally.slice(1)+" · отметка "+x.id.split("-")[1]+" · партия "+row.set;
   $("title").textContent=title;
-  const hint=x.block_hint==="priority"?"Модель предполагает блок":"На блоке нет уверенности";
-  $("info").textContent=[x.block?hint:"",answer(x)?"Твой ответ — "+labels[answer(x)].toLowerCase():""]
+  const hint=x.block?"Возможный блок":x.block_review?"Блок на доп. просмотре":"";
+  $("info").textContent=[hint,answer(x)?"Твой ответ — "+labels[answer(x)].toLowerCase():""]
     .filter(Boolean).join("  /  ");
   $("list").querySelector(".chosen")?.classList.remove("chosen");
   btn.classList.add("chosen");
@@ -147,7 +304,7 @@ function show(x,btn){
     b.prepend(img);
   }
   let text=x.refined?"Найден излом траектории.":"Надёжного излома нет. Время оставлено без уточнения по мячу.";
-  if(x.block)text+=" Чья рука коснулась мяча, автоматически не определяем.";
+  if(x.block_review||x.block)text+=" Чья рука коснулась мяча, автоматически не определяем.";
   if(Number.isFinite(ref(x)))text+=" Расхождение с покадровым ориентиром было "+ms(Math.abs(x.t-ref(x)))+
     ", стало "+ms(Math.abs(x.time_s-ref(x)))+".";
   $("caption").textContent=text+" Нажми на время или кадр, чтобы открыть его в исходнике.";
@@ -159,12 +316,16 @@ function select(name,group,filter,target){
   $("count").textContent=group.length+" из "+items.length;
   const note=$("finding");
   note.replaceChildren();
+  $("decide").hidden=Boolean(comparison)||group!==block;
+  $("budget").hidden=group!==block;
+  budget();
   if(group===block && comparison){
-    const high=block.filter(x=>x.block_hint==="priority");
     line(note,"b",block.filter(x=>answer(x)==="yes").length+" с касанием · "+
-      block.filter(x=>answer(x)==="no").length+" без касания");
-    line(note,"div","Из "+high.length+" высоких оценок совпало с твоим «да» только "+
-      high.filter(x=>answer(x)==="yes").length+". Все спорные моменты сохранены.");
+      block.filter(x=>answer(x)==="no").length+" без касания · "+
+      block.filter(x=>!["yes","no"].includes(answer(x))).length+" без точного ответа");
+    line(note,"div","Прежние ответы на спорные отметки. В списке все возможные блоки.");
+  }else if(group===block){
+    note.textContent="Проверь этот момент. «Нет» относится только к одной отметке. Журнал и подборка не изменятся.";
   }else if(group.some(x=>Number.isFinite(ref(x))) && group!==items){
     const counts=["t",...(data.legacy?["center"]:[]),"time_s"].map(k=>
       group.filter(x=>Math.abs(x[k]-ref(x))<=.1000001).length);
@@ -175,8 +336,11 @@ function select(name,group,filter,target){
   let selected;
   for(const x of group){
     const b=button($("list"),"",b=>show(x,b));
-    const status=group!==block && Number.isFinite(ref(x))?ms(Math.abs(ref(x)-x.time_s)):
-      labels[answer(x)] || (x.block?"Возможный блок":"");
+    let status=labels[answer(x)]||"";
+    if(group===block)status ||= labels[decisions.get(x.id)]||"";
+    else if(Number.isFinite(ref(x)))status=ms(Math.abs(ref(x)-x.time_s));
+    else if(x.block_review||x.block)status ||= "Возможный блок";
+    b.classList.toggle("done",group===block&&decisions.has(x.id));
     line(b,"span",status).className=answer(x)==="yes"?"yes":miss(x)?"warn":"";
     line(b,"strong","№"+x.id.slice(1).replace("-", " · "));
     line(b,"small",clock(x.time_s)+"  ·  "+(x.refined?"по мячу":"без уточнения"));
@@ -186,28 +350,81 @@ function select(name,group,filter,target){
   b.click();
   $("list").scrollTop=Math.max(0,b.offsetTop-$("list").firstElementChild.offsetTop-70);
 }
-v.onloadedmetadata=()=>{const fn=pending;pending=null;fn?.()};
-v.ontimeupdate=()=>{
-  $("clock").textContent=clock(offset+Math.floor((v.currentTime-offset)*fps+1e-5)/fps);
-  if(v.currentTime>=stopAt){v.pause();stopAt=Infinity}
+$("under").append($("dock"));
+document.onfullscreenchange=()=>{
+  (document.fullscreenElement?$("stage"):$("under")).append($("dock"));
+  transform();
 };
+$("full").onclick=()=>document.fullscreenElement?document.exitFullscreen():$("stage").requestFullscreen();
+v.onloadedmetadata=()=>{if(current)recenter();transform();const fn=pending;pending=null;fn?.()};
+v.ontimeupdate=v.onseeked=update;
+v.onplay=()=>{
+  $("toggle").textContent="Ⅱ";
+  cancelAnimationFrame(animation);
+  const tick=()=>{if(!v.paused){update();animation=requestAnimationFrame(tick)}};
+  tick();
+};
+v.onpause=()=>{cancelAnimationFrame(animation);$("toggle").textContent="▶"};
 v.onerror=()=>{$("caption").textContent="Видео недоступно. Открой отчёт через локальный сервер проекта."};
 v.src=data.video;
-$("play").onclick=()=>seek(current.time_s-.85,true,.5,current.time_s+.85);
-$("whole").onclick=()=>{const row=byRally.get(current.rally);seek(row.start,true,1,row.end)};
-for(const [id,delta] of [["prev",-1],["next",1]]){
-  $(id).onclick=()=>seek(offset+(Math.floor((v.currentTime-offset)*fps)+delta)/fps);
+$("play").onclick=replay;
+$("whole").onclick=()=>{const row=byRally.get(current.rally);zoom(1);seek(row.start,true,row.end)};
+$("prev").onclick=()=>frame(-1);
+$("next").onclick=()=>frame(1);
+$("toggle").onclick=toggle;
+$("scrub").oninput=e=>seek(+e.target.value);
+for(const b of document.querySelectorAll("[data-step]"))b.onclick=()=>shift(+b.dataset.step);
+document.addEventListener("keydown",e=>{
+  if(!current||e.altKey||e.ctrlKey||e.metaKey)return;
+  if(["ArrowLeft","ArrowRight"].includes(e.key))shift((e.key==="ArrowLeft"?-1:1)*(e.shiftKey?5:3));
+  else if(e.code==="Space"){if(!e.repeat)toggle()}
+  else if(e.code==="Comma"||e.code==="Period")frame(e.code==="Comma"?-1:1);
+  else return;
+  e.preventDefault();
+});
+for(const b of document.querySelectorAll("[data-answer]")){
+  b.onclick=()=>{
+    const value=b.dataset.answer,key=current.id;
+    decisions.set(key,value);
+    try{localStorage.setItem(storageKey,JSON.stringify(Object.fromEntries(decisions)));persistent=true}
+    catch{persistent=false}
+    const selected=$("list").querySelector(".chosen");
+    selected.classList.add("done");
+    selected.querySelector("span").textContent=labels[value];
+    verdict();
+    const pos=block.indexOf(current);
+    const next=block.slice(pos+1).concat(block.slice(0,pos)).find(x=>!decisions.has(x.id));
+    if(next){
+      const btn=$("list").children[block.indexOf(next)];
+      btn.click();
+      btn.scrollIntoView({block:"nearest"});
+      replay();
+    }else v.pause();
+  };
 }
-$("summary").textContent=timeline.length+" розыгрышей  /  "+items.length+" отметок  /  только просмотр";
+$("download").onclick=()=>{
+  const output={video:data.video_sha256||data.video,items:block.map(x=>({
+    id:x.id,rally:x.rally,time_s:x.time_s,decision:decisions.get(x.id)||null}))};
+  const a=document.createElement("a");
+  a.download="block-review.json";
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(output,null,2)],{type:"application/json"}));
+  a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+};
+$("summary").textContent=timeline.length+" розыгрышей  /  "+items.length+" отметок"+
+  (comparison?"  /  сверка":"");
 let target=items.find(x=>x.id===location.hash.slice(1));
 let first;
-for(const [name,group] of [["Спорные блоки",block],["Сверка времени",timed],["Ошибка > 0,1 с",timed.filter(miss)],["Все отметки",items]]){
+for(const [name,group] of [["Возможные блоки",block],["Сверка времени",timed],["Ошибка > 0,1 с",timed.filter(miss)],["Все отметки",items]]){
   if(!group.length)continue;
   const b=button($("filters"),name+" · "+group.length,b=>select(name,group,b,target));
   if(!first && (!target || group.includes(target)))first=b;
 }
 if(first)first.click();
-else $("caption").textContent="В выбранном разборе нет отметок времени.";
+else{
+  $("caption").textContent="В выбранном разборе нет отметок времени.";
+  document.querySelectorAll("article button,article input").forEach(el=>{el.disabled=true});
+}
 target=null;
 </script>
 </html>

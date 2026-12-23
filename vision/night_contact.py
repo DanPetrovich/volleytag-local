@@ -11,8 +11,8 @@ from statistics import median
 from tempfile import NamedTemporaryFile
 
 from contact_evidence import Extractor, estimate
-from night_tracking import load_track, original_views, verified_source
-from paired_review import WEB, encode, number
+from night_tracking import disputed, guided, load_track, original_views, plain_control, verified_source
+from paired_review import WEB, encode, number, read
 from participation import review_data
 
 
@@ -92,6 +92,55 @@ def assess(reader, items, rows):
             result = estimate([], center if in_play else item["t"], box, item["block"])
         outputs.append(dict(item, **result))
     return outputs
+
+
+def block_review(items, rows, views, checks=()):
+    """Keep every original marker. Add any distinct block from another video read."""
+    by_rally = {row["id"]: [] for row in rows}
+    for x in items:
+        by_rally[x["rally"]].append(dict(x, block_review=x["block"]))
+    result = []
+    for row in rows:
+        key = row["id"]
+        markers = by_rally[key]
+        original = views[key]
+        sources = [original[2]] if len(original) > 2 else []
+        sources.extend(batch[key]["events"] for batch in checks if key in batch)
+        serial = 0
+        for events in sources:
+            # One reader's two touches must remain independently reviewable.
+            taken = set()
+            for event in events:
+                if event["action"] != "block":
+                    continue
+                t = event["time_s"]
+                if not number(t) or not row["start"]-1.6 <= t <= row["end"]+.9:
+                    raise ValueError("invalid supplementary block time")
+                near = min((m for m in markers if m["id"] not in taken),
+                           key=lambda m: abs(m["t"]-t), default=None)
+                if near is None or abs(near["t"]-t) > .5:
+                    serial += 1
+                    near = dict(id=f"{key}-b{serial}", rally=key, t=t, center=t, time_s=t,
+                                block=False, refined=False, evidence=None, box=None, track=[],
+                                votes=[], review_only=True)
+                    markers.append(near)
+                near["block_review"] = True
+                near.setdefault("block_votes", []).append(t)
+                taken.add(near["id"])
+        result.extend(sorted(markers, key=lambda x: x["t"]))
+    return result
+
+
+def cached_checks(folder, cache, video, tracked, plain):
+    """Use only the requested, already completed extra reads, never start a new one."""
+    if not (tracked or plain):
+        return []
+    from night_worker import DEFAULT
+    hints = read(folder.parent/"job.json").get("hints") or DEFAULT
+    base = review_data(folder/"selection.html")
+    pending = [row for row in base["rows"] if disputed(row)]
+    return [fn(pending, video, hints, cache, cached_only=True)
+            for fn, enabled in ((guided, tracked), (plain_control, plain)) if enabled]
 
 
 def source_data(folder, touch):
@@ -177,18 +226,21 @@ def page(reader, report):
     return template.replace("__CONTACTS__", encode(dict(report, frames=frames)))
 
 
-def run(folder, *, touch=False, legacy=False, tracker=None):
+def run(folder, *, touch=False, legacy=False, tracker=None, tracked=False, plain=False):
     data = source_data(folder, touch)
     src, video, video_hash, views = data
     cache = tracker_cache(folder, tracker)
+    checks = cached_checks(folder, cache, video, tracked, plain)
     reader = Extractor(video, Path("vision/models/ball-detector-v1-best.pt"),
                        Path("yolo11n-pose.pt"), folder/"contact-cache")
     try:
         items = proposals(src["rows"], views, cache, reader.fps, legacy)
-        result = assess(reader, items, src["rows"])
+        assessed = assess(reader, items, src["rows"])
+        result = block_review(assessed, src["rows"], views, checks)
         report = dict(schema=1, video=src["video"], video_sha256=video_hash, fps=reader.fps,
                       offset=reader.offset, tracker=cache.name, selection=src["lock"],
-                      touch=touch, legacy=legacy, timeline=timeline(src["rows"]), items=result)
+                      touch=touch, legacy=legacy, tracked=tracked, plain=plain,
+                      timeline=timeline(src["rows"]), items=result)
         html = page(reader, report)
     finally:
         reader.capture.release()
@@ -206,10 +258,13 @@ def main():
     parser.add_argument("folder", type=Path, help="completed night review with cached tracking")
     parser.add_argument("--tracker", help="tracker cache hash if multiple profiles were used")
     parser.add_argument("--touch", action="store_true", help="include additional touch-only views")
+    parser.add_argument("--tracked", action="store_true", help="also review blocks from cached tracker reads")
+    parser.add_argument("--plain", action="store_true", help="also review blocks from cached plain reads")
     parser.add_argument("--legacy-sheets", action="store_true", help="old post-fps stamps only")
     args = parser.parse_args()
     os.umask(0o077)
-    print(run(args.folder, touch=args.touch, tracker=args.tracker, legacy=args.legacy_sheets))
+    print(run(args.folder, touch=args.touch, tracker=args.tracker, legacy=args.legacy_sheets,
+              tracked=args.tracked, plain=args.plain))
 
 
 if __name__ == "__main__":
