@@ -142,21 +142,79 @@ def phases(times, results):
         last = t, target, i
 
 
-def track_segments(times, groups, switches, *, direct=None):
+def track_segments(times, groups, switches, *, direct=None, trajectory=False, numbers=True,
+                   reserve=None):
     """No votes, motion or reacquisition across side changes, even in a tight edit."""
+    if reserve is not None and (not trajectory or len(reserve) != len(times)):
+        raise ValueError("expected trajectory mode and one reserve group per time")
+    if trajectory and direct is None:
+        direct = [None] * len(times)
+        numbers = False
     starts = [0] + [bisect_left(times, t) for t in switches]
     for start, end in zip(starts, starts[1:] + [len(times)]):
         segment = times[start:end]
         candidates = groups[start:end]
         results = track(segment, candidates)
         if direct is not None:
-            from player51_number import decide
-
-            for i, result in enumerate(results):
-                original = fuse(direct[start+i], result)
+            bases = direct[start:end]
+            prior = [fuse(b, r) for b, r in zip(bases, results, strict=True)]
+            for result, original in zip(results, prior, strict=True):
                 result["original"] = original
-                result["chosen"], result["reason"] = decide(segment, candidates, i, original, affinity)
+            if numbers:
+                from player51_number import decide
+
+                for i, result in enumerate(results):
+                    result["chosen"], result["reason"] = decide(segment, candidates, i, prior[i], affinity)
+            if trajectory:
+                from player51_trajectory import stabilize
+
+                options = candidates
+                if reserve is not None:
+                    options = [g + r for g, r in zip(candidates, reserve[start:end], strict=True)]
+                path = stabilize(segment, options, bases, prior)
+                for i, result in enumerate(results):
+                    result["trajectory"] = path[i]
+                    result["motion"] = motion_state(segment, path, i)
         yield from zip(results, phases(segment, results), strict=True)
+
+
+def motion_reserve(frame, candidates, group, best, side, line, dark_green_kit):
+    """Offer geometry only. Do not feed these boxes back into shoe or jersey votes."""
+    if line is None:
+        raise ValueError("reserve positions require a calibrated net line")
+    seen = {tuple(c["box"]) for c in group}
+    if best:
+        seen.add(tuple(best["box"]))
+    opposite = "far" if side == "near" else "near"
+    extra = []
+    for c in candidates:
+        key = tuple(c["box"])
+        if key in seen:
+            continue
+        # A lower-ranked direct proposal or a person outside the usual screen
+        # band can still be on our side of the calibrated floor line.
+        if c["direct_confidence"] >= .05 or observe(frame, c, opposite):
+            extra.append({"box": c["box"]})
+            seen.add(key)
+    return filter_team(frame, extra, side, line=line, dark_green_kit=dark_green_kit)
+
+
+def motion_state(times, path, i):
+    """Flag unresolved jumps in the proposed trajectory without hiding detections."""
+    from player51_trajectory import distance, state
+
+    if path[i] is None:
+        return "missing"
+    if not i or not path[i-1] or times[i]-times[i-1] > .75:
+        return "start"
+    shift = distance(state(path[i-1], 0.), state(path[i], 0.))
+    return "jump" if shift > .18 + 2*(times[i]-times[i-1]) else "following"
+
+
+def trajectory_fields(result):
+    chosen = result["trajectory"]
+    return [int(chosen is not result["original"]), result["motion"],
+            *(chosen["box"] if chosen else [""]*4)]
 
 
 def number_fields(result):
@@ -169,7 +227,8 @@ def number_fields(result):
 
 
 def scan(video, cache, side, output, *, shoe_model=None, net_floor=None,
-         court_calibration=None, dark_green_kit=False, switches=(), number_model=None):
+         court_calibration=None, dark_green_kit=False, switches=(), number_model=None,
+         trajectory=False, trajectory_reserve=False):
     """Read an unmodified fused cache. Never assign to, or overwrite, source track IDs."""
     import cv2
 
@@ -179,6 +238,8 @@ def scan(video, cache, side, output, *, shoe_model=None, net_floor=None,
         raise ValueError("specify the side occupied by player 51")
     if net_floor is not None and court_calibration is not None:
         raise ValueError("specify only one net floor line")
+    if trajectory_reserve and (not trajectory or (net_floor is None and court_calibration is None)):
+        raise ValueError("reserve positions require --trajectory and a calibrated net line")
     if (any(not math.isfinite(t) or t <= 0 for t in switches)
             or any(t >= u for t, u in zip(switches, switches[1:]))):
         raise ValueError("expected increasing positive switch times in video seconds")
@@ -198,6 +259,7 @@ def scan(video, cache, side, output, *, shoe_model=None, net_floor=None,
         from player51_number import LABELS, load_model as load_number, read_frame
         reader = load_number(number_model)
     groups, direct = [], []
+    reserve = [] if trajectory_reserve else None
     opposite = "far" if side == "near" else "near"
     line = None
     cap = cv2.VideoCapture(str(video))
@@ -221,6 +283,9 @@ def scan(video, cache, side, output, *, shoe_model=None, net_floor=None,
             if line is not None or dark_green_kit:
                 group = filter_team(frame, group, current_side, line=line,
                                     dark_green_kit=dark_green_kit)
+            if reserve is not None:
+                reserve.append(motion_reserve(frame, candidates, group, direct[-1],
+                                              current_side, line, dark_green_kit))
             if shoe_model is not None:
                 group = rescore(model, frame, group)
             if number_model is not None:
@@ -228,13 +293,18 @@ def scan(video, cache, side, output, *, shoe_model=None, net_floor=None,
             groups.append(group)
     finally:
         cap.release()
-    segments = list(track_segments(times, groups, switches,
-                                   direct=direct if number_model is not None else None))
+    numbers = number_model is not None
+    segments = list(track_segments(times, groups, switches, numbers=numbers, trajectory=trajectory,
+                                   reserve=reserve,
+                                   direct=direct if numbers or trajectory else None))
     extra = []
-    if number_model is not None:
+    if numbers:
         extra = ["number_review", "number_reason", "proposed_x1", "proposed_y1",
                  "proposed_x2", "proposed_y2"]
         extra.extend(f"{role}_number_{label}" for role in ("original", "proposed") for label in LABELS)
+    if trajectory:
+        extra.extend(["trajectory_changed", "trajectory_motion", "trajectory_x1", "trajectory_y1",
+                      "trajectory_x2", "trajectory_y2"])
     output.parent.mkdir(parents=True, exist_ok=True)
     with output.open("x", encoding="utf-8", newline="") as handle:
         writer = csv.writer(handle)
@@ -244,8 +314,7 @@ def scan(video, cache, side, output, *, shoe_model=None, net_floor=None,
                          "direct_x1", "direct_y1", "direct_x2", "direct_y2", "review_alternative",
                          *extra])
         for t, base, (result, phase) in zip(times, direct, segments, strict=True):
-            # The jersey path is advisory. Never drop a position or replace a
-            # player in the original columns on the strength of the number.
+            # Keep both the jersey and motion proposals separate from the original.
             best = result["original"] if extra else fuse(base, result)
             target = result["track"]
             blank = [""]*4
@@ -257,7 +326,8 @@ def scan(video, cache, side, output, *, shoe_model=None, net_floor=None,
                              *(target["box"] if target else blank),
                              *(base["box"] if base else blank),
                              int(best is not None and best is not base),
-                             *(number_fields(result) if extra else [])])
+                             *(number_fields(result) if numbers else []),
+                             *(trajectory_fields(result) if trajectory else [])])
 
 
 if __name__ == "__main__":
@@ -270,6 +340,10 @@ if __name__ == "__main__":
                         help="Use locally trained footwear CNN scores instead of the color rule")
     parser.add_argument("--number-model", type=Path,
                         help="Append jersey suggestions for review. Requires --shoe-model.")
+    parser.add_argument("--trajectory", action="store_true",
+                        help="Append an offline motion path and flag unresolved jumps")
+    parser.add_argument("--trajectory-reserve", action="store_true",
+                        help="Experimental extra boxes for --trajectory only. Requires a net line.")
     floor = parser.add_mutually_exclusive_group()
     floor.add_argument("--net-floor", type=float, nargs=4, metavar=("X1", "Y1", "X2", "Y2"),
                        help="Two floor points under the net in original video pixels")
@@ -281,4 +355,5 @@ if __name__ == "__main__":
     args = parser.parse_args()
     scan(args.video, json.loads(args.cache.read_text(encoding="utf-8")), args.side, args.output,
          shoe_model=args.shoe_model, net_floor=args.net_floor, court_calibration=args.court_calibration,
-         dark_green_kit=args.dark_green_kit, switches=args.switch_side_at, number_model=args.number_model)
+         dark_green_kit=args.dark_green_kit, switches=args.switch_side_at, number_model=args.number_model,
+         trajectory=args.trajectory, trajectory_reserve=args.trajectory_reserve)
