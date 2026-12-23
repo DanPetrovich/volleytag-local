@@ -7,7 +7,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from night_reader import read_images
+from night_reader import read_images, sheet_filter
 from paired_review import RESULTS, encode, number, read, save_once, snapshot
 
 
@@ -33,8 +33,7 @@ def batches_for(rows, fps):
 def frames(video, folder, r, fps=3):
     lo = max(0, r["start"]-1.6)
     key = r["id"]
-    filters = (f"fps={fps},scale=800:450,drawtext=text='{key} %{{pts\\:flt\\:{round(lo,3)}}}':"
-               "fontsize=23:x=3:y=3:fontcolor=white:box=1:boxcolor=black,tile=2x6")
+    filters = sheet_filter(lo, fps, 800, 450, 23, "2x6", rally=key)
     subprocess.run(["ffmpeg", "-nostdin", "-threads", "2", "-ss", str(lo),
                     "-t", str(r["end"]+.9-lo), "-i", str(video), "-an", "-v", "error",
                     "-filter_threads", "1", "-vf", filters, "-q:v", "2", "-y",

@@ -7,7 +7,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from night_reader import read_images
+from night_reader import read_images, sheet_filter
 from paired_review import compare, encode, read, save_once, snapshot, validate
 
 
@@ -57,8 +57,7 @@ def instruction(gap, hints):
 
 def frames(video, gap, folder):
     start = max(0, gap["start"]-1)
-    filters = (f"fps=3,scale=672:378,drawtext=text='%{{pts\\:flt\\:{start}}}':"
-               "fontsize=23:x=3:y=3:fontcolor=white:box=1:boxcolor=black,tile=3x6")
+    filters = sheet_filter(start, 3, 672, 378, 23, "3x6")
     subprocess.run(["ffmpeg","-nostdin","-v","error","-threads","2","-ss",str(start),
                     "-t",str(gap["end"]-start+1),"-i",str(video),"-an","-filter_threads","1",
                     "-vf",filters,"-q:v","2",str(folder/"%04d.jpg")], check=True, timeout=180)

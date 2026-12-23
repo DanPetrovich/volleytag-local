@@ -20,13 +20,20 @@ RETRY_RULES = (
 )
 
 
+def sheet_filter(start, fps, width, height, size, grid, *, rally=""):
+    """Stamp source PTS before fps replaces it with the sampling grid's clock."""
+    prefix = f"{rally} " if rally else ""
+    return (f"drawtext=text='{prefix}%{{pts\\:flt\\:{round(start, 3)}}}':"
+            f"fontsize=h*{size}/{height}:x=w*3/{width}:y=h*3/{height}:"
+            f"fontcolor=white:box=1:boxcolor=black,fps={fps},scale={width}:{height},tile={grid}")
+
+
 def sheets(video, folder, start, end):
     """Render a page per 12 s. Absolute timestamps are printed on every frame."""
     files = sorted(folder.glob("frame-*.jpg"))
     if files and (folder/"decoded").is_file():
         return files
-    filters = (f"fps=2,scale=448:252,drawtext=text='%{{pts\\:flt\\:{start}}}':"
-               "fontsize=18:x=3:y=3:fontcolor=white:box=1:boxcolor=black,tile=4x6")
+    filters = sheet_filter(start, 2, 448, 252, 18, "4x6")
     subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-threads", "2",
                     "-ss", str(start), "-t", str(end-start), "-i", str(video), "-an",
                     "-filter_threads", "1", "-vf", filters, "-q:v", "3",
