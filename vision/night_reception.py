@@ -10,10 +10,13 @@ import receiver_gap
 import receiver_identity
 import receiver_overhead
 import receiver_pose
+import sequence_video
+import team_sequence
 from contact_evidence import atomic_json
 from first_receiver import attribute
 from night_contact import save_report, source_data, tracker_cache
 from night_sweep import Source
+from night_tracker import profile_geometry
 from night_tracking import load_track, signature
 from paired_review import digest, encode, number, read
 from personal_rallies import local
@@ -102,7 +105,37 @@ class IdentityCache:
         return scores
 
 
-def scan(reader, rows, tracks, cache, video_hash, *, cached_only=False, first_receiver=False, recover_gaps=False):
+class SequenceCache:
+    """Keep full-width observations independent of court calibration and receiver rules."""
+
+    def __init__(self, reader, cache, cached_only, profile, rows):
+        self.reader, self.cache, self.cached_only = reader, cache, cached_only
+        self.courts = {s: profile_geometry(profile, sequence_video.WIDTH, sequence_video.HEIGHT, s)[:2]
+                       for s in {r["set"] for r in rows}}
+        self.version = signature([digest(Path(sequence_video.__file__)), digest(WEIGHTS)])
+        self.rules = signature([self.version, profile] + [digest(Path(m.__file__)) for m in
+                                                        (team_sequence, receiver_gap)])
+
+    def window(self, key, row, model):
+        start, end = max(0., row["start"]-.14), min(row["start"]+2.7, row["end"]+.32)
+        token = signature([self.version, key, start, end])
+        path = self.cache/("court-ball-"+token+".json")
+        if not path.exists():
+            if self.cached_only:
+                raise ValueError("missing team sequence")
+            if model is None:
+                model = load_ball_model(WEIGHTS)
+            samples = sequence_video.observe(self.reader, start, end, model)
+            atomic_json(path, dict(samples=samples, lock=signature([token, samples])))
+        packet = read(path)
+        samples = packet["samples"]
+        if not samples or packet["lock"] != signature([token, samples]):
+            raise ValueError("invalid team sequence")
+        return samples, model
+
+
+def scan(reader, rows, tracks, cache, video_hash, *, cached_only=False, first_receiver=False,
+         recover_gaps=False, team_profile=None):
     """The detector sees only video, tracks, rally boundaries and score changes."""
     if not rows or set(tracks) != {r["id"] for r in rows}:
         raise ValueError("incomplete tracks")
@@ -111,7 +144,8 @@ def scan(reader, rows, tracks, cache, video_hash, *, cached_only=False, first_re
     if not cached_only:
         cache.mkdir(parents=True, exist_ok=True)
     model, results = None, []
-    arms = ArmCache(reader, cache, cached_only) if first_receiver or recover_gaps else None
+    order = SequenceCache(reader, cache, cached_only, team_profile, rows) if team_profile is not None else None
+    arms = ArmCache(reader, cache, cached_only) if first_receiver or recover_gaps or order else None
     identities = IdentityCache(reader, cache, cached_only) if recover_gaps else None
     fps, offset = reader.fps, reader.offset
     for row, server in schedule(rows):
@@ -140,11 +174,20 @@ def scan(reader, rows, tracks, cache, video_hash, *, cached_only=False, first_re
                     decision = receiver_gap.recover(samples, poses, scores, track, offset, hit, decision)
                     decision = receiver_actor.resolve(samples, poses, scores, track, offset, hit, decision)
                     decision = receiver_overhead.resolve(samples, poses, scores, track, offset, hit, decision)
+                if order:
+                    wide, model = order.window(key, row, model)
+                    side, net = order.courts[row["set"]]
+                    sequence = team_sequence.analyze(wide, row, hit, poses, track, offset, side, net,
+                                                     lambda point: arms.window(key, point, track))
+                    decision = team_sequence.route(decision, sequence)
+                    hit["sequence"] = sequence
                 hit["attribution"] = decision
         results.append(dict(row, server=server, proposal=hit))
     metadata = dict(receiver_rules=arms.rules) if arms else {}
     if identities:
         metadata["gap_rules"] = identities.rules
+    if order:
+        metadata["sequence_rules"] = order.rules
     return dict(code=code, rows=results, fps=fps, offset=offset, **metadata)
 
 
@@ -177,14 +220,15 @@ def cards(report, title, prefix="", *, queue="items"):
     return items
 
 
-def run(folder, *, tracker=None, cached_only=False, first_receiver=False, recover_gaps=False):
+def run(folder, *, tracker=None, cached_only=False, first_receiver=False, recover_gaps=False, team_profile=None):
     src, video, video_hash, views = source_data(folder, False)
     cache = tracker_cache(folder, tracker)
     tracks = {r["id"]: load_track(cache, r) for r in src["rows"]}
     reader = Source(video)
     try:
         result = scan(reader, src["rows"], tracks, folder/"serve-cache", video_hash,
-                      cached_only=cached_only, first_receiver=first_receiver, recover_gaps=recover_gaps)
+                      cached_only=cached_only, first_receiver=first_receiver, recover_gaps=recover_gaps,
+                      team_profile=team_profile)
     finally:
         reader.capture.release()
     if (src, video, video_hash, views) != source_data(folder, False):
@@ -205,11 +249,14 @@ def main():
                         help="compare forearms and keep unlikely personal receptions in a separate reserve")
     parser.add_argument("--recover-gaps", action="store_true",
                         help="include --first-receiver and check player identity across short occlusions")
+    parser.add_argument("--team-sequence", type=Path, metavar="PROFILE",
+                        help="include --first-receiver and check the order of touches using a tracking profile")
     parser.add_argument("--review", type=Path, help="new directory for optional replays")
     args = parser.parse_args()
     os.umask(0o077)
     path, report = run(args.folder, tracker=args.tracker, cached_only=args.cached_only,
-                       first_receiver=args.first_receiver, recover_gaps=args.recover_gaps)
+                       first_receiver=args.first_receiver, recover_gaps=args.recover_gaps,
+                       team_profile=read(args.team_sequence) if args.team_sequence else None)
     print(path)
     print(len(report["rows"]), "rallies,", len(report["items"]), "additional replays")
     if "reserve" in report:
