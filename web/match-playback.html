@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VolleyTag · Матч целиком</title>
+<style>
+:root{color-scheme:dark;--bg:#0e1218;--panel:#161d26;--line:#2a3441;--text:#f2f5fa;--muted:#a3b1c2;--green:#73e8bd;--warn:#ffd08c}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif}
+main{width:min(1640px,96%);margin:auto;padding:17px 0 25px}
+header,.row,.keys,.meta,.toolbar,.brand,.filters{display:flex;align-items:center;gap:12px}
+header,.toolbar,.meta,.row{justify-content:space-between}
+header{margin-bottom:16px}
+.brand{font-size:21px;font-weight:720;letter-spacing:-.7px;gap:9px}
+.brand svg{color:var(--green)}
+.brand small{border-left:1px solid var(--line);padding-left:12px;margin-left:4px;color:var(--muted);font-size:14px;letter-spacing:0;font-weight:500}
+button,select{cursor:pointer;color:inherit;background:transparent;font:inherit;border:0;border-radius:8px;min-height:36px}
+button{padding:7px 10px;font-weight:600;white-space:nowrap}
+button:disabled{opacity:.42;cursor:default}
+button:hover:enabled,select:hover{background:#293543}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--green);outline-offset:2px}
+select{appearance:none;padding:6px 31px 6px 12px;border:1px solid #394554;background-color:var(--panel);background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1L6 6L11 1' fill='none' stroke='%23a3b1c2' stroke-width='2'/%3E%3C/svg%3E");background-position:right 11px center;background-repeat:no-repeat;max-width:100%}
+select:only-child:disabled{opacity:1;cursor:auto;background-image:none;padding-right:12px}
+option{background:var(--panel)}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) clamp(304px,25vw,390px);gap:18px}
+.screen,aside{border-radius:16px;background:var(--panel);border:1px solid var(--line);overflow:hidden}
+.screen{display:flex;flex-direction:column;justify-content:center}
+.screen:fullscreen{border:0;border-radius:0;background:#06090c;justify-content:space-between}
+.view{position:relative;background:#050609;display:grid;place-items:center;min-height:0}
+.screen:fullscreen .view{flex:1}
+.film{position:relative;width:100%;aspect-ratio:16/9}
+.screen:fullscreen .film{width:min(100vw,calc((100vh - 106px)*16/9))}
+video{display:block;width:100%;height:100%;position:absolute;inset:0;cursor:pointer}
+#center{position:absolute;inset:0;margin:auto;display:grid;place-items:center;height:62px;width:62px;border-radius:50%;background:#10222ce0;color:var(--green);backdrop-filter:blur(8px);border:1px solid #ffffff50}
+#center:hover{background:#213845}
+[hidden]{display:none!important}
+#flag{position:absolute;left:2%;top:3%;background:#071019d9;border-radius:6px;padding:.4em .8em;pointer-events:none;font-size:clamp(11px,1vw,17px);font-weight:600}
+#cursor{position:absolute;transform:translate(-50%,-100%);background:var(--green);color:#091d17;font:bold clamp(11px,1vw,18px)/1 Arial;border-radius:4px;padding:4px 6px;pointer-events:none;filter:drop-shadow(0 1px 3px #000b)}
+#cursor:after{content:"";position:absolute;bottom:-6px;left:50%;margin-left:-5px;border:5px solid transparent;border-top:7px solid var(--green);border-bottom:0}
+#caption{position:absolute;right:2%;bottom:3%;padding:.52em .9em;background:#091622ed;border-left:4px solid var(--green);border-radius:6px;max-width:88%;font-size:clamp(15px,1.55vw,28px);font-weight:670;line-height:1.28;pointer-events:none;box-shadow:0 3px 20px #0004}
+#caption small{display:block;font-size:.62em;font-weight:640;color:var(--green);margin-bottom:3px}
+#caption.warn{border-color:var(--warn)}
+#caption.warn small,.warn .grade{color:var(--warn)}
+#error{position:absolute;padding:20px;background:#1f2936;max-width:90%}
+.controls{padding:10px 16px 12px;background:var(--panel);width:100%}
+.scrub{position:relative;height:25px;margin-bottom:4px}
+.track{position:absolute;top:11px;width:100%;height:4px;border-radius:3px;background:#455364}
+#progress{height:100%;background:var(--green)}
+#ticks{position:absolute;inset:0}
+#ticks b{position:absolute;top:6px;width:2px;height:13px;border-radius:2px;background:#cad7e4;opacity:.85}
+#ticks b.warn{background:var(--warn)}
+#seek{position:absolute;inset:0;width:100%;margin:0;cursor:pointer;appearance:none;background:transparent;accent-color:var(--green)}
+#seek::-webkit-slider-thumb{appearance:none;width:14px;height:14px;border:2px solid #16281f;border-radius:50%;background:var(--green)}
+.keys{gap:4px}
+.keys button,.icon{display:flex;align-items:center;justify-content:center;gap:7px}
+.keys button{padding:6px 8px}
+.keys button[aria-pressed=true]{color:var(--green);background:#1b3c36}
+.keys svg{width:20px;height:20px;fill:currentColor}
+#play{background:var(--green);color:#0a201c;width:39px;border-radius:10px}
+#play:hover{background:#bafbe2}
+#clock{font-variant-numeric:tabular-nums;font-size:13px;white-space:nowrap;margin-left:7px}
+#speed{border-color:transparent;font-weight:600;padding-left:9px}
+#speed:hover{border-color:var(--line)}
+#info{margin:14px 2px 0;padding:0 4px;min-height:104px}
+.meta{color:var(--muted);font-size:13px}
+h1,h2,p{margin:0}
+h1{font-size:clamp(19px,1.7vw,27px);line-height:1.23;letter-spacing:-.5px}
+h2{font-size:20px;letter-spacing:-.3px}
+#headline{color:var(--green);font-weight:650}
+#detail{color:#c7d2df;margin-top:6px;max-width:85ch;font-size:14px}
+#explain{margin-top:5px;color:var(--muted);font-size:14px}
+#status{margin-top:10px;color:var(--muted);font-size:13px}
+aside{display:flex;flex-direction:column;position:relative;min-height:0}
+.panel{padding:16px 15px 11px;border-bottom:1px solid var(--line)}
+#total{font-weight:600;font-size:14px;color:var(--green)}
+.filters{gap:7px;margin:12px 0}
+#type{flex:1;min-width:0}
+#part{width:40%;min-width:111px}
+.filters select{font-size:14px;padding-left:9px}
+label{cursor:pointer;font-size:13px;color:#c3d0df;display:flex;gap:7px;align-items:center}
+input[type=checkbox]{accent-color:var(--green);margin:0;width:16px;height:16px}
+#list{height:0;min-height:0;flex:1;overflow:auto;scrollbar-color:#425469 transparent;scrollbar-width:thin}
+.entry{border-radius:0;width:100%;display:grid;grid-template-columns:52px 1fr 38px;align-items:center;gap:8px;text-align:left;white-space:normal;padding:11px 14px;border-bottom:1px solid var(--line);border-left:3px solid transparent;line-height:1.3}
+.entry:focus-visible{outline-offset:-3px}
+.entry.active,.entry.active:hover{background:#203933;border-left-color:var(--green)}
+.entry.active time{color:var(--green)}
+.entry time{font-weight:550;font-size:14px;font-variant-numeric:tabular-nums;color:#c4cfdf}
+.entry small{display:block;font-size:13px;color:var(--muted);font-weight:430;margin-top:3px}
+.entry .id{color:var(--muted);font-size:12px;font-weight:500;text-align:right}
+.empty{padding:20px;color:var(--muted)}
+#next{color:var(--green)}
+#again{padding-inline:0;color:var(--green);font-size:13px}
+#rally{font-size:13px;min-height:31px;width:129px;padding:4px 20px 4px 9px;background-position:right 7px center}
+.meta{flex-wrap:wrap;gap:4px}
+footer{color:var(--muted);font-size:13px;margin-top:15px;border-top:1px solid var(--line);padding-top:12px}
+@media(min-width:980px) and (max-height:850px){main{width:min(96%,calc(177vh - 92px))}.film{max-height:64vh;width:min(100%,114vh)}}
+@media(max-width:1100px){.keys{gap:1px}.keys button{padding-inline:6px}.layout{gap:12px}.controls{padding-inline:10px}.keys span.long{display:none}}
+@media(max-width:930px){main{max-width:790px}.layout{grid-template-columns:100%}#list{flex:auto;height:410px}.controls{padding-top:5px}#info{min-height:0}.panel{padding-block:12px}}
+@media(max-width:640px){main{width:100%;padding-top:9px}header,.layout>aside,footer{margin-inline:10px}header{margin-bottom:10px;gap:6px}
+.brand small{display:none}.brand{font-size:17px;gap:4px}.brand svg{width:23px}
+#game{max-width:59vw;font-size:14px}.screen{border-radius:0;border-inline:none}
+#info{padding-inline:11px;margin-top:5px}.keys button{padding-inline:5px}.controls{padding:3px 9px 7px}.toolbar{gap:0;flex-wrap:wrap}
+#clock{font-size:12px;margin-left:4px}#speed{padding-left:4px;padding-right:16px;font-size:13px;background-position:right 2px center}
+.keys{justify-content:space-between}.toolbar .keys{width:100%}.toolbar .keys:first-child{justify-content:flex-start;gap:11px}.toolbar .keys:last-child{border-top:1px solid var(--line);margin-top:5px}
+#headline{flex-basis:100%}.meta .row{width:100%}#locate{min-width:44px}
+#caption{font-size:14px}#center{width:45px;height:45px}.keys{gap:0}.keys svg{width:17px;height:17px}#play{width:32px}
+#prev,#next{font-size:0;gap:0}#cursor{font-size:10px;padding:2px 4px}#flag{top:2%;font-size:10px}#detail,#explain{font-size:13px}}
+</style>
+</head>
+<body>
+<svg hidden xmlns="http://www.w3.org/2000/svg">
+<symbol id="go" viewBox="0 0 24 24"><path d="M6 3.5v17l15-8.5z"/></symbol>
+<symbol id="pause" viewBox="0 0 24 24"><path d="M5 4h5v16H5zm9 0h5v16h-5z"/></symbol>
+<symbol id="jump" viewBox="0 0 24 24"><path d="M4 4v16l12-8zm13 0h3v16h-3z"/></symbol>
+</svg>
+<main>
+<header>
+<div class="brand"><svg viewBox="0 0 32 32" width="31" height="31" fill="none" stroke="currentColor" stroke-width="2.1"><circle cx="16" cy="16" r="13.5"/><path d="M7 6q12 1 11 11l-2 12M4 22l14-5q8-1 10-7M3 13q10 1 11 6m8-15q5 10 0 12m0 12l1-8 6-4"/></svg>VolleyTag <small>№51 · Разбор ИИ</small></div>
+<select id="game" aria-label="Матч"></select>
+</header>
+<div class="layout">
+<section>
+<div class="screen" id="screen">
+<div class="view">
+<div class="film">
+<video id="video" muted playsinline preload="metadata"></video>
+<div id="flag" hidden></div>
+<div id="cursor" hidden>51</div>
+<div id="caption" hidden><small id="confidence"></small><span id="label"></span></div>
+<button id="center" title="Смотреть" aria-label="Смотреть"><svg width="32" height="32" fill="currentColor"><use href="#go"/></svg></button>
+<div id="error" hidden>Не удалось открыть запись. Открой эту страницу через локальный сервер VolleyTag.</div>
+</div></div>
+<div class="controls">
+<div class="scrub"><div class="track"><div id="progress"></div></div><div id="ticks"></div><input id="seek" type="range" min="0" max="1" value="0" step="0.01" aria-label="Перемотка"></div>
+<div class="toolbar">
+<div class="keys">
+<button id="play" aria-label="Смотреть"><svg><use href="#go"/></svg></button>
+<button id="back" title="На 3 секунды назад (←)">−3 с</button>
+<button id="ahead" title="На 3 секунды вперёд (→)">+3 с</button>
+<span id="clock">00:00</span>
+</div>
+<div class="keys">
+<button id="prev" title="Предыдущее действие" aria-label="Предыдущее действие"><svg style="transform:rotate(180deg)"><use href="#jump"/></svg></button>
+<button id="next" title="Следующее действие" aria-label="Следующее действие"><span class="long">Касание</span><svg><use href="#jump"/></svg></button>
+<button id="locate" title="Показывать положение игрока по трекеру" aria-pressed="false">№51</button>
+<select id="speed" title="Скорость" aria-label="Скорость"><option value=".25">0,25×</option><option value=".5">0,5×</option><option value=".75">0,75×</option><option value="1" selected>1×</option><option value="1.5">1,5×</option><option value="2">2×</option></select>
+<button id="full" title="Во весь экран" aria-label="Во весь экран"><svg viewBox="0 0 24 24" fill="none"><path fill="none" stroke="currentColor" stroke-width="2.4" d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></svg></button>
+</div>
+</div></div>
+</div>
+<section id="info">
+<div class="meta"><span id="headline"></span>
+<div class="row"><select id="rally" aria-label="Перейти к розыгрышу"></select><button id="again">С начала видео</button></div></div>
+<h1 id="summary"></h1>
+<p id="detail"></p>
+<p id="explain"></p>
+<p id="status"></p>
+</section>
+</section>
+<aside aria-label="Действия игрока">
+<div class="panel">
+<div class="row"><h2>Твои действия</h2><span id="total"></span></div>
+<div class="filters">
+<select id="part" aria-label="Партия"></select>
+<select id="type" aria-label="Тип действия"></select>
+</div>
+<label><input type="checkbox" id="reserve"> <span id="extra"></span></label>
+</div>
+<div id="list"></div>
+</aside>
+</div>
+<footer>Отметки и оценки предложил ИИ. Жёлтым выделены сомнения. Нажми на действие, чтобы начать за две секунды до него. Время касаний примерное. Видео идёт без остановок и без звука. Твои ответы здесь не используются.</footer>
+</main>
+<script id="data" type="application/json">__GAMES__</script>
+<script>__SCOUTING__</script>
+<script>__PLAYER__</script>
+</body></html>

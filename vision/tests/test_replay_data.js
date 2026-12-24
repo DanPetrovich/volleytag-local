@@ -4,6 +4,26 @@ const assert = require("node:assert/strict");
 const {test} = require("node:test");
 const {merge, filters, readAnswers, revised, local} = require("../../web/replay-data.js");
 const scouting = require("../../web/scouting.js");
+const {playbackTimeline, playbackPosition, playbackClock} = require("../../web/match-playback.js");
+
+test("continuous playback keeps adjacent actions separate and the reserve opt-in", () => {
+  const rows = [{id: "r2a", set: 2, events: [{t: 7}, {t: 7.25, reserve: true}, {t: 9}]}];
+  assert.deepEqual(playbackTimeline(rows, false).map(e => e.t), [7, 9]);
+  const events = playbackTimeline(rows, true);
+  for (const e of events) {
+    assert.deepEqual(events.filter(x => x.start <= e.t && e.t < x.end), [e]);
+    assert.equal(e.id, "r2a");
+  }
+  assert.equal(playbackClock(3961.25), "1:06:01");
+  assert.equal(playbackClock(5.5), "00:05");
+});
+
+test("the player marker interpolates short movements but vanishes across losses or jumps", () => {
+  const samples = [[1, .1, .1, .2], [1.25, .2, .1, .2], [1.5, .8, .1, .2], [3, .8, .1, .2]];
+  assert.ok(Math.abs(playbackPosition(samples, 1.125)[0] - .15) < .001);
+  for (const t of [0, 1.375, 2, 4]) assert.equal(playbackPosition(samples, t), null);
+  assert.equal(playbackPosition([], 5), null);
+});
 
 test("the guide explains every available action and grade without inventing unknown ones", () => {
   let count = 0;
