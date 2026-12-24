@@ -5,6 +5,10 @@ import os
 from pathlib import Path
 from urllib.parse import quote
 
+import receiver_actor
+import receiver_gap
+import receiver_identity
+import receiver_overhead
 import receiver_pose
 from contact_evidence import atomic_json
 from first_receiver import attribute
@@ -69,7 +73,36 @@ class ArmCache:
         return poses
 
 
-def scan(reader, rows, tracks, cache, video_hash, *, cached_only=False, first_receiver=False):
+class IdentityCache:
+    """Keep number readings separate so gap checks never invalidate existing arm or ball data."""
+
+    def __init__(self, reader, cache, cached_only):
+        self.reader, self.cache, self.cached_only = reader, cache, cached_only
+        self.model = None
+        self.version = signature([digest(Path(m.__file__)) for m in (receiver_identity, receiver_identity.jersey)]
+                                 + [digest(receiver_identity.WEIGHTS)])
+        self.rules = signature([self.version] + [digest(Path(m.__file__)) for m in
+                                                (receiver_gap, receiver_actor, receiver_overhead)])
+
+    def window(self, key, poses):
+        token = signature([self.version, key, poses])
+        path = self.cache/("numbers-"+token+".json")
+        if not path.exists():
+            if self.cached_only:
+                raise ValueError("missing receiver numbers")
+            if self.model is None:
+                self.model = receiver_identity.load()
+            scores = receiver_identity.numbers(self.reader, poses, self.model)
+            atomic_json(path, dict(scores=scores, lock=signature([token, scores])))
+        packet = read(path)
+        scores = packet["scores"]
+        if (packet["lock"] != signature([token, scores]) or len(scores) != len(poses)
+                or any(len(row) != len(frame["people"]) for row, frame in zip(scores, poses))):
+            raise ValueError("invalid receiver numbers")
+        return scores
+
+
+def scan(reader, rows, tracks, cache, video_hash, *, cached_only=False, first_receiver=False, recover_gaps=False):
     """The detector sees only video, tracks, rally boundaries and score changes."""
     if not rows or set(tracks) != {r["id"] for r in rows}:
         raise ValueError("incomplete tracks")
@@ -78,7 +111,8 @@ def scan(reader, rows, tracks, cache, video_hash, *, cached_only=False, first_re
     if not cached_only:
         cache.mkdir(parents=True, exist_ok=True)
     model, results = None, []
-    arms = ArmCache(reader, cache, cached_only) if first_receiver else None
+    arms = ArmCache(reader, cache, cached_only) if first_receiver or recover_gaps else None
+    identities = IdentityCache(reader, cache, cached_only) if recover_gaps else None
     fps, offset = reader.fps, reader.offset
     for row, server in schedule(rows):
         track = tracks[row["id"]]
@@ -100,9 +134,17 @@ def scan(reader, rows, tracks, cache, video_hash, *, cached_only=False, first_re
             hit = propose(samples, track, offset, row, server)
             if arms and hit:
                 poses = arms.window(key, hit, track)
-                hit["attribution"] = attribute(samples, poses, track, offset, hit)
+                decision = attribute(samples, poses, track, offset, hit)
+                if identities and decision["receiver"] == "unknown" and poses:
+                    scores = identities.window(key, poses)
+                    decision = receiver_gap.recover(samples, poses, scores, track, offset, hit, decision)
+                    decision = receiver_actor.resolve(samples, poses, scores, track, offset, hit, decision)
+                    decision = receiver_overhead.resolve(samples, poses, scores, track, offset, hit, decision)
+                hit["attribution"] = decision
         results.append(dict(row, server=server, proposal=hit))
     metadata = dict(receiver_rules=arms.rules) if arms else {}
+    if identities:
+        metadata["gap_rules"] = identities.rules
     return dict(code=code, rows=results, fps=fps, offset=offset, **metadata)
 
 
@@ -135,14 +177,14 @@ def cards(report, title, prefix="", *, queue="items"):
     return items
 
 
-def run(folder, *, tracker=None, cached_only=False, first_receiver=False):
+def run(folder, *, tracker=None, cached_only=False, first_receiver=False, recover_gaps=False):
     src, video, video_hash, views = source_data(folder, False)
     cache = tracker_cache(folder, tracker)
     tracks = {r["id"]: load_track(cache, r) for r in src["rows"]}
     reader = Source(video)
     try:
         result = scan(reader, src["rows"], tracks, folder/"serve-cache", video_hash,
-                      cached_only=cached_only, first_receiver=first_receiver)
+                      cached_only=cached_only, first_receiver=first_receiver, recover_gaps=recover_gaps)
     finally:
         reader.capture.release()
     if (src, video, video_hash, views) != source_data(folder, False):
@@ -161,14 +203,16 @@ def main():
     parser.add_argument("--cached-only", action="store_true")
     parser.add_argument("--first-receiver", action="store_true",
                         help="compare forearms and keep unlikely personal receptions in a separate reserve")
+    parser.add_argument("--recover-gaps", action="store_true",
+                        help="include --first-receiver and check player identity across short occlusions")
     parser.add_argument("--review", type=Path, help="new directory for optional replays")
     args = parser.parse_args()
     os.umask(0o077)
     path, report = run(args.folder, tracker=args.tracker, cached_only=args.cached_only,
-                       first_receiver=args.first_receiver)
+                       first_receiver=args.first_receiver, recover_gaps=args.recover_gaps)
     print(path)
     print(len(report["rows"]), "rallies,", len(report["items"]), "additional replays")
-    if args.first_receiver:
+    if "reserve" in report:
         print(len(report["reserve"]), "additional replays in reserve")
     if args.review and (report["items"] or report.get("reserve")):
         local(args.review)
