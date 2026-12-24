@@ -90,6 +90,11 @@ def assessment(item, evidence):
 
 
 def prepare(game, folder):
+    return prepare_packet(game, folder, candidates, lambda item: question(item["time_s"]),
+                          lambda video, image, item: sheet(video, image, item["time_s"], item["end"]))
+
+
+def prepare_packet(game, folder, select, prompt, render):
     """Render a fresh packet or validate it in full before any optional external read."""
     video = Path(unquote(game["video"].removeprefix("/")))
     local(video)
@@ -101,14 +106,13 @@ def prepare(game, folder):
     if not reuse:
         folder.mkdir(parents=True, mode=0o700, exist_ok=False)
     entries = []
-    for n, item in enumerate(candidates(game), 1):
-        t = item["time_s"]
+    for n, item in enumerate(select(game), 1):
         image = folder/f"{n:03}.jpg"
         if not reuse:
-            sheet(video, image, t, item["end"])
+            render(video, image, item)
         if image.is_symlink():
             raise ValueError("unexpected image link")
-        entries.append(dict(item=item, prompt=question(t), image=image.name,
+        entries.append(dict(item=item, prompt=prompt(item), image=image.name,
                             sha256=digest(image) if image.exists() else None))
     packet = dict(forecast=game["lock"], entries=entries)
     if reuse:
@@ -120,14 +124,18 @@ def prepare(game, folder):
 
 
 def review(packet, folder, reader):
+    missing = dict(release=None, delivery="unknown", options="unknown",
+                   note="Слишком мало кадров до конца розыгрыша.")
+    return review_packet(packet, folder, reader, assessment, missing, "quality.json")
+
+
+def review_packet(packet, folder, reader, assess, missing, filename):
     """Cache valid observations individually. A failed read cannot produce a partial verdict."""
     results = []
     for entry in packet["entries"]:
         item = entry["item"]
         if entry["sha256"] is None:
-            evidence = dict(release=None, delivery="unknown", options="unknown",
-                            note="Слишком мало кадров до конца розыгрыша.")
-            results.append(assessment(item, evidence))
+            results.append(assess(item, missing.copy()))
             continue
         key = signature([packet["forecast"], entry])
         answer = folder/f"{key}.json"
@@ -142,12 +150,14 @@ def review(packet, folder, reader):
                 raise ValueError("changed image")
             rows = reader([image], entry["prompt"])
             if not isinstance(rows, list) or len(rows) != 1:
-                raise ValueError("expected one setter observation")
+                raise ValueError("expected one observation")
             evidence = rows[0]
-        results.append(assessment(item, evidence))
+        results.append(assess(item, evidence))
         if not cached:
             save_once(answer, encode(evidence))
-    path = folder/"quality.json"
+    path = folder/filename
+    if path.is_symlink():
+        raise ValueError("unexpected report link")
     report = dict(packet=signature(packet), rows=results)
     if not path.exists():
         save_once(path, encode(report))

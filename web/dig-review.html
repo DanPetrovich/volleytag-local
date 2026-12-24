@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>№51 · Спорные доводки</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0 auto;padding:16px;max-width:980px;background:#0d1724;color:#edf2fa;font:16px/1.4 system-ui,sans-serif}
+header,nav,section{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header{margin-bottom:12px}
+h1{font-size:18px;margin:0 auto 0 0}
+.screen{overflow:hidden;background:#060b13;border-radius:12px}
+video{display:block;width:100%;max-height:calc(100dvh - 300px);min-height:180px;cursor:pointer}
+.aim{cursor:zoom-in}
+nav{margin:10px 0}
+button,select{background:#203146;color:inherit;font:inherit;border:1px solid #415776;border-radius:9px;padding:7px 12px;cursor:pointer}
+button:hover,select:hover{border-color:#9bd4ff}
+button:disabled{opacity:.42;cursor:default}
+#next{background:#88edcc;color:#102637;font-weight:650}
+#toggle{width:96px}
+#clock{margin-left:auto;font-variant-numeric:tabular-nums;color:#93dccf}
+section{align-items:stretch}
+article{flex:1 1 270px;border-top:1px solid #33475e;padding-top:8px;font-weight:600}
+small{display:block;color:#a6bad2;font-size:14px;font-weight:400}
+p{margin:10px 0 0}
+#note{color:#d7e1ef}
+#status{color:#ffcb87}
+@media(max-width:620px){body{padding:10px;font-size:14px}button,select{padding:7px}nav,header,section{gap:6px}#toggle{width:80px}}
+</style>
+<header>
+  <h1 id="where"></h1>
+  <button id="prev" aria-label="Предыдущий эпизод">←</button>
+  <span id="count"></span>
+  <button id="next">Дальше →</button>
+</header>
+<div class="screen"><video muted playsinline aria-label="Повтор касания №51"></video></div>
+<nav>
+  <button id="toggle">Смотреть</button>
+  <button id="again">С начала</button>
+  <button id="back">−3 с</button>
+  <button id="forward">+3 с</button>
+  <select id="rate" aria-label="Скорость">
+    <option value=".25">0,25×</option><option value=".5" selected>0,5×</option><option value="1">1×</option>
+  </select>
+  <button id="mark">К касанию</button>
+  <button id="zoom">Увеличить</button>
+  <button id="earlier" aria-label="Назад на 40 миллисекунд">−40 мс</button>
+  <button id="later" aria-label="Вперёд на 40 миллисекунд">+40 мс</button>
+  <span id="clock"></span>
+</nav>
+<section>
+  <article><small>В разборе матча</small><span id="before"></span></article>
+  <article><small>Версия после пересмотра</small><span id="after"></span></article>
+</section>
+<p id="note"></p>
+<p id="status" role="status"></p>
+<small>Только просмотр. Оценки в матче сохранены без изменений.</small>
+<script src="/web/scouting.js"></script>
+<script id="data" type="application/json">__CLIPS__</script>
+<script>
+"use strict";
+const el = id => document.getElementById(id);
+const clips = JSON.parse(el("data").textContent);
+const video = document.querySelector("video");
+const label = (type, result) => Scouting.names[type] + " · " +
+  (Scouting.results[type][result] || "качество неясно");
+const format = t => Math.floor(t/60) + ":" + String(Math.floor(t%60)).padStart(2,"0");
+let index, clip, start, end;
+function play() {
+  video.play().catch(error => {
+    if (error.name === "NotAllowedError") el("status").textContent = "Нажми «Смотреть».";
+  });
+}
+function seek(time) {
+  if (video.readyState) video.currentTime = Math.max(start, Math.min(time, end));
+}
+function replay() {
+  video.playbackRate = Number(el("rate").value);
+  seek(start);
+  play();
+}
+function resetZoom() {
+  video.classList.remove("aim");
+  video.style.transform = "";
+  el("zoom").textContent = "Увеличить";
+}
+function show() {
+  resetZoom();
+  const num = Number(location.hash.slice(1));
+  index = Number.isInteger(num) && num >= 1 && num <= clips.length ? num-1 : 0;
+  clip = clips[index];
+  start = Math.max(clip.start, clip.time_s-3);
+  end = Math.min(clip.end, clip.time_s+5);
+  el("where").textContent = clip.title + " · Партия " + clip.set + " · Розыгрыш " +
+    clip.rally.slice(1) + " · " + format(clip.time_s);
+  el("prev").disabled = index === 0;
+  el("next").disabled = index === clips.length-1;
+  el("count").textContent = (index+1) + " / " + clips.length;
+  el("before").textContent = label(clip.action, clip.result);
+  el("after").textContent = label(clip.suggested_action, clip.suggested_result);
+  el("note").textContent = clip.evidence.note;
+  el("status").textContent = "";
+  video.pause();
+  if (video.getAttribute("src") !== clip.video) video.src = clip.video;
+  else if (video.readyState) replay();
+}
+function toggle() {
+  if (!video.paused) video.pause();
+  else if (video.currentTime >= end) replay();
+  else play();
+}
+video.onloadedmetadata = replay;
+video.onplay = () => { el("toggle").textContent = "Пауза"; el("status").textContent = ""; };
+video.onpause = () => { el("toggle").textContent = "Смотреть"; };
+video.onerror = () => { el("status").textContent = "Не удалось открыть локальное видео."; };
+video.ontimeupdate = () => {
+  const offset = video.currentTime - clip.time_s;
+  el("clock").textContent = (offset > 0 ? "+" : "") + offset.toFixed(2) + " с";
+  if (video.currentTime >= end && !video.paused) video.pause();
+};
+el("toggle").onclick = toggle;
+el("zoom").onclick = () => {
+  if (video.style.transform || video.classList.contains("aim")) return resetZoom();
+  video.pause();
+  video.classList.add("aim");
+  el("zoom").textContent = "Нажми на игрока";
+};
+video.onclick = event => {
+  if (!video.classList.contains("aim")) return toggle();
+  video.classList.remove("aim");
+  video.style.transformOrigin = event.offsetX + "px " + event.offsetY + "px";
+  video.style.transform = "scale(2.5)";
+  el("zoom").textContent = "Общий план";
+};
+el("earlier").onclick = () => { video.pause(); seek(video.currentTime-.04); };
+el("later").onclick = () => { video.pause(); seek(video.currentTime+.04); };
+el("rate").onchange = () => { video.playbackRate = Number(el("rate").value); };
+el("mark").onclick = () => { video.pause(); seek(clip.time_s); };
+el("again").onclick = replay;
+el("back").onclick = () => seek(video.currentTime-3);
+el("forward").onclick = () => seek(video.currentTime+3);
+el("next").onclick = () => { location.hash = index+2; };
+el("prev").onclick = () => { location.hash = index; };
+window.onhashchange = show;
+window.onkeydown = event => {
+  if (event.target.matches("select") || event.altKey || event.metaKey || event.ctrlKey) return;
+  if (event.key === "ArrowLeft") el("back").click();
+  else if (event.key === "ArrowRight") el("forward").click();
+  else if (event.code === "Space" && !event.target.matches("button")) toggle();
+  else return;
+  event.preventDefault();
+};
+show();
+</script>
+</html>

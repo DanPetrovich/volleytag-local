@@ -35,6 +35,17 @@ function playbackClock(t) {
   return (m >= 60 ? Math.floor(m / 60) + ":" : "") + two(m % 60) + ":" + two(Math.floor(t % 60));
 }
 
+// A changed score can precede the first visible serve. Offer video, never a synthetic event.
+function playbackGaps(rows) {
+  const gaps = new Map();
+  rows.forEach((row, i) => {
+    if (!row.gap) return;
+    const start = Math.max(i ? rows[i-1].end : 0, row.start - 90);
+    if (start < row.start) gaps.set("gap-" + row.id, {id: row.id, start, end: row.start});
+  });
+  return gaps;
+}
+
 function startPlayback() {
   const $ = id => document.getElementById(id);
   const games = JSON.parse($("data").textContent);
@@ -63,7 +74,7 @@ function startPlayback() {
     return node;
   };
   let game, all = [], shown = [], last = null, selected = null, ready = false;
-  let previous, next, drawing = false;
+  let previous, next, gaps, drawing = false;
   const buttons = new Map();
 
   function seek(t, play = false) {
@@ -123,7 +134,7 @@ function startPlayback() {
     $("prev").disabled = !previous;
     $("next").disabled = !next;
     const row = game.rows.find(r => t >= r.start && t <= r.end);
-    const gap = game.rows.find(r => r.gap && t < r.start && t >= r.start - 32 && !row);
+    const gap = !row && Array.from(gaps.values()).find(g => t >= g.start && t < g.end);
     $("flag").hidden = !row && !gap && !live;
     const r = live || row;
     if (r) $("flag").textContent = "Партия " + r.set + "   ·   Розыгрыш " + r.id.slice(1);
@@ -147,7 +158,7 @@ function startPlayback() {
     $("summary").textContent = info ? title(info) : next
       ? "Дальше · " + clock(next.t) + " · " + names[next.action] : "Больше отметок в списке нет";
     $("detail").textContent = info ? info.note : gap
-      ? "Часть игры могла остаться без разметки. Здесь нельзя исключить касание."
+      ? "Проверь, была ли игра до следующей подачи. Само изменение счёта не доказывает, что был розыгрыш."
       : "Выбери действие в списке или смотри матч по порядку.";
     $("explain").textContent = info && info.result ? Scouting.explain(info.action, info.result) : "";
   }
@@ -184,6 +195,7 @@ function startPlayback() {
   function openGame(i, rally = "") {
     ready = false;
     game = games[i] || games[0];
+    gaps = playbackGaps(game.rows);
     $("game").value = String(games.indexOf(game));
     document.title = game.title + " · №51 · VolleyTag";
     video.pause();
@@ -193,6 +205,7 @@ function startPlayback() {
     $("type").replaceChildren();
     $("rally").replaceChildren();
     add("rally", "", "К розыгрышу");
+    for (const [key, gap] of gaps) add("rally", key, "Пробел до №" + gap.id.slice(1) + " · " + clock(gap.start));
     for (const r of game.rows) add("rally", r.id, "№" + r.id.slice(1) + " · " + clock(r.start));
     const actions = playbackTimeline(game.rows, true);
     add("part", "", "Все партии");
@@ -218,7 +231,7 @@ function startPlayback() {
       video.playbackRate = Number($("speed").value);
       $("seek").max = video.duration;
       const row = game.rows.find(r => r.id === rally) || game.rows[0];
-      seek(rally === "start" ? 0 : row.start - 1);
+      seek(rally === "start" ? 0 : (gaps.get(rally)?.start ?? row.start - 1));
       filter();
     };
     video.src = game.video;
@@ -242,12 +255,14 @@ function startPlayback() {
     openGame(index);
   };
   $("rally").onchange = () => {
-    const r = game.rows.find(x => x.id === $("rally").value);
-    if (!r) return;
+    const key = $("rally").value;
+    const gap = gaps.get(key);
+    const r = game.rows.find(x => x.id === key);
+    if (!r && !gap) return;
     selected = null;
     $("rally").value = "";
-    history.replaceState(null, "", "#game=" + (games.indexOf(game) + 1) + "&rally=" + r.id);
-    seek(r.start - 1, true);
+    history.replaceState(null, "", "#game=" + (games.indexOf(game) + 1) + "&rally=" + key);
+    seek(gap ? gap.start : r.start - 1, true);
   };
   for (const id of ["part", "type", "reserve"]) $(id).onchange = filter;
   $("play").onclick = $("center").onclick = video.onclick = toggle;
@@ -284,5 +299,5 @@ function startPlayback() {
   fromHash();
 }
 
-if (typeof module !== "undefined") module.exports = {playbackTimeline, playbackPosition, playbackClock};
+if (typeof module !== "undefined") module.exports = {playbackTimeline, playbackPosition, playbackClock, playbackGaps};
 if (typeof document !== "undefined") startPlayback();

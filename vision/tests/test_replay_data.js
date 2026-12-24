@@ -4,7 +4,22 @@ const assert = require("node:assert/strict");
 const {test} = require("node:test");
 const {merge, filters, readAnswers, revised, local} = require("../../web/replay-data.js");
 const scouting = require("../../web/scouting.js");
-const {playbackTimeline, playbackPosition, playbackClock} = require("../../web/match-playback.js");
+const {playbackTimeline, playbackPosition, playbackClock, playbackGaps} = require("../../web/match-playback.js");
+
+test("gap links include partial openings and stay outside labeled rallies", () => {
+  const rows = [
+    {id: "r1", start: 17, end: 25, gap: true},
+    {id: "r2", start: 32, end: 40, gap: false},
+    {id: "r3a", start: 48, end: 56, gap: true},
+    {id: "r4", start: 230, end: 246, gap: true},
+    {id: "r5", start: 246, end: 252, gap: true}
+  ];
+  assert.deepEqual([...playbackGaps(rows)], [
+    ["gap-r1", {id: "r1", start: 0, end: 17}],
+    ["gap-r3a", {id: "r3a", start: 40, end: 48}],
+    ["gap-r4", {id: "r4", start: 140, end: 230}]
+  ]);
+});
 
 test("continuous playback keeps adjacent actions separate and the reserve opt-in", () => {
   const rows = [{id: "r2a", set: 2, events: [{t: 7}, {t: 7.25, reserve: true}, {t: 9}]}];
