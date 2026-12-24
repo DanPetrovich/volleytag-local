@@ -5,6 +5,8 @@ import os
 from pathlib import Path
 from urllib.parse import quote
 
+import floor_bounce
+import floor_video
 import receiver_actor
 import receiver_gap
 import receiver_identity
@@ -134,17 +136,43 @@ class SequenceCache:
         return samples, model
 
 
+class FloorCache:
+    """Keep local motion observations independent of queue and contact decisions."""
+
+    def __init__(self, reader, cache, cached_only, order):
+        self.reader, self.cache, self.cached_only = reader, cache, cached_only
+        self.version = signature([digest(Path(m.__file__)) for m in (floor_video, team_sequence)])
+        self.rules = signature([self.version, order.rules, digest(Path(floor_bounce.__file__))])
+
+    def window(self, key, hit, wide, track):
+        token = signature([self.version, key, hit, wide])
+        path = self.cache/("floor-"+token+".json")
+        if not path.exists():
+            if self.cached_only:
+                raise ValueError("missing floor observation")
+            observation = floor_video.observe(self.reader, hit, wide, track)
+            atomic_json(path, dict(observation=observation, lock=signature([token, observation])))
+        packet = read(path)
+        observation = packet["observation"]
+        if packet["lock"] != signature([token, observation]):
+            raise ValueError("invalid floor observation")
+        return observation
+
+
 def scan(reader, rows, tracks, cache, video_hash, *, cached_only=False, first_receiver=False,
-         recover_gaps=False, team_profile=None):
+         recover_gaps=False, team_profile=None, check_floor=False):
     """The detector sees only video, tracks, rally boundaries and score changes."""
     if not rows or set(tracks) != {r["id"] for r in rows}:
         raise ValueError("incomplete tracks")
+    if check_floor and team_profile is None:
+        raise ValueError("floor check requires team profile")
     code = signature([digest(Path(__file__).with_name(name)) for name in
                       ("serve_reception.py", "block_sweep.py")] + [digest(WEIGHTS)])
     if not cached_only:
         cache.mkdir(parents=True, exist_ok=True)
     model, results = None, []
     order = SequenceCache(reader, cache, cached_only, team_profile, rows) if team_profile is not None else None
+    floor = FloorCache(reader, cache, cached_only, order) if check_floor else None
     arms = ArmCache(reader, cache, cached_only) if first_receiver or recover_gaps or order else None
     identities = IdentityCache(reader, cache, cached_only) if recover_gaps else None
     fps, offset = reader.fps, reader.offset
@@ -180,6 +208,12 @@ def scan(reader, rows, tracks, cache, video_hash, *, cached_only=False, first_re
                     sequence = team_sequence.analyze(wide, row, hit, poses, track, offset, side, net,
                                                      lambda point: arms.window(key, point, track))
                     decision = team_sequence.route(decision, sequence)
+                    if floor:
+                        observation = floor.window(key, hit, wide, track)
+                        impact = floor_bounce.analyze(observation, poses, wide, samples, row, hit, side, net,
+                                                      server=server)
+                        decision = floor_bounce.route(decision, sequence, impact)
+                        hit["floor"] = impact
                     hit["sequence"] = sequence
                 hit["attribution"] = decision
         results.append(dict(row, server=server, proposal=hit))
@@ -188,6 +222,8 @@ def scan(reader, rows, tracks, cache, video_hash, *, cached_only=False, first_re
         metadata["gap_rules"] = identities.rules
     if order:
         metadata["sequence_rules"] = order.rules
+    if floor:
+        metadata["floor_rules"] = floor.rules
     return dict(code=code, rows=results, fps=fps, offset=offset, **metadata)
 
 
@@ -220,7 +256,8 @@ def cards(report, title, prefix="", *, queue="items"):
     return items
 
 
-def run(folder, *, tracker=None, cached_only=False, first_receiver=False, recover_gaps=False, team_profile=None):
+def run(folder, *, tracker=None, cached_only=False, first_receiver=False, recover_gaps=False,
+        team_profile=None, check_floor=False):
     src, video, video_hash, views = source_data(folder, False)
     cache = tracker_cache(folder, tracker)
     tracks = {r["id"]: load_track(cache, r) for r in src["rows"]}
@@ -228,7 +265,7 @@ def run(folder, *, tracker=None, cached_only=False, first_receiver=False, recove
     try:
         result = scan(reader, src["rows"], tracks, folder/"serve-cache", video_hash,
                       cached_only=cached_only, first_receiver=first_receiver, recover_gaps=recover_gaps,
-                      team_profile=team_profile)
+                      team_profile=team_profile, check_floor=check_floor)
     finally:
         reader.capture.release()
     if (src, video, video_hash, views) != source_data(folder, False):
@@ -251,12 +288,17 @@ def main():
                         help="include --first-receiver and check player identity across short occlusions")
     parser.add_argument("--team-sequence", type=Path, metavar="PROFILE",
                         help="include --first-receiver and check the order of touches using a tracking profile")
+    parser.add_argument("--check-floor", action="store_true",
+                        help="reserve likely floor rebounds with --team-sequence")
     parser.add_argument("--review", type=Path, help="new directory for optional replays")
     args = parser.parse_args()
+    if args.check_floor and not args.team_sequence:
+        parser.error("--check-floor requires --team-sequence PROFILE")
     os.umask(0o077)
     path, report = run(args.folder, tracker=args.tracker, cached_only=args.cached_only,
                        first_receiver=args.first_receiver, recover_gaps=args.recover_gaps,
-                       team_profile=read(args.team_sequence) if args.team_sequence else None)
+                       team_profile=read(args.team_sequence) if args.team_sequence else None,
+                       check_floor=args.check_floor)
     print(path)
     print(len(report["rows"]), "rallies,", len(report["items"]), "additional replays")
     if "reserve" in report:
