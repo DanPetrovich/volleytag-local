@@ -50,6 +50,7 @@ footer{margin-top:12px}
   <button id="forward">+3 с</button>
   <button id="speed">1×</button>
   <button id="jump">К отметке</button>
+  <span id="contacts"></span>
   <span id="clock"></span>
   <button id="next">Дальше</button>
 </footer>
@@ -61,12 +62,13 @@ const $=id=>document.getElementById(id), v=document.querySelector("video");
 const clips=JSON.parse($("matches").textContent).flatMap(match=>
   match.items.map(c=>({...c, video:match.video, title:match.title})));
 const groups={
-  picks:clips.filter(c=>c.reason==="aligned"),
+  picks:clips.filter(c=>["aligned","partial"].includes(c.reason)),
   gaps:clips.filter(c=>!c.id),
   all:clips.filter(c=>c.id)
 };
 const why={
   aligned:"Два просмотра указали на один момент. Розыгрыш остался в очереди проверки.",
+  partial:"Начало скрыто. В видимой части оба просмотра нашли несколько касаний. Проверь их отдельно.",
   kept:"Розыгрыш из исходного автоотбора.",
   score:"Счёт требует проверки. В паузе могли показать повтор или исправить цифры.",
   interrupted:"Картинка прерывалась. Исход и участие остаются под вопросом.",
@@ -104,7 +106,13 @@ function show() {
   $("result").className=clip.warning?"warn":"";
   $("prev").disabled=index===0;
   $("next").disabled=index===items.length-1;
-  $("jump").hidden=clip.focus==null;
+  $("jump").hidden=clip.focus==null || Boolean(clip.times?.length);
+  $("contacts").replaceChildren(...(clip.times || []).map((t,i)=>{
+    const b=document.createElement("button");
+    b.textContent="Момент "+(i+1);
+    b.onclick=()=>seek(t-1,true);
+    return b;
+  }));
   $("speed").textContent=rate===1?"1×":"0,5×";
   v.pause();
   const file=clip.video;

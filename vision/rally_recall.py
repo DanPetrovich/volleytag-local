@@ -99,14 +99,18 @@ def extra_picks(rows):
     return [{"id": r["id"], "time": t} for r in rows if (t := aligned_touch(r)) is not None]
 
 
-def sweep(video, lock, rows, duration, cache, only=False):
+def sweep(video, lock, rows, duration, cache, only=False, *, coverage=False):
     """Keep the original gaps available even if a replay mask suppresses all their cues."""
     from broadcast_check import interruptions
+    propose = proposals
+    if coverage:
+        from rally_coverage import extended_proposals
+        propose = extended_proposals
 
     found = []
     for gap in spaces(rows, duration):
         frames = samples(video, lock, gap, cache, only)
-        cues = proposals(airborne(frames, []), gap) if frames else []
+        cues = propose(airborne(frames, []), gap) if frames else []
         issues = interruptions(frames, [scan_bounds(gap)]) if frames else []
         if not (cues or gap["check"] or issues):
             continue
@@ -114,7 +118,7 @@ def sweep(video, lock, rows, duration, cache, only=False):
             # Include context on either side, to see both edges of an instant replay.
             banned = exclusions(video, lock, max(0, gap["start"]-60),
                                 min(duration, gap["end"]+60), cache, only)
-            live = proposals(airborne(frames, banned), gap)
+            live = propose(airborne(frames, banned), gap)
         else:
             live = []
         found.append(dict(gap, clips=live, unfiltered=cues, interruptions=issues))

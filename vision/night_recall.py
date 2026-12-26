@@ -20,22 +20,30 @@ def replay(folder, source, video):
     return supplement(source, answers)
 
 
-def pack(title, video, lock, source, gaps):
+def pack(title, video, lock, source, gaps, *, views=None):
     rows = source["rows"]
+    if views is None:
+        picks = playlist(rows, gaps)
+    else:
+        from rally_coverage import coverage_playlist
+        picks = coverage_playlist(rows, gaps, views)
     timeline = [{k: r[k] for k in ("id", "set", "start", "end", "decision")} for r in rows]
     return dict(title=title, video="/"+quote(local(video, ".mp4")), video_sha256=lock,
                 source=signature([source["lock"], rows]), timeline=timeline, gaps=gaps,
-                **playlist(rows, gaps))
+                **picks)
 
 
-def process(folder, cache, only):
+def process(folder, cache, only, coverage=False):
     from detect_nonmatch_intervals import duration_seconds
+    from night_tracking import original_views
     base, video, lock = verified_source(folder)
     source = replay(folder, base, video)
-    gaps = sweep(video, lock, source["rows"], duration_seconds(video), cache, only)
-    if verified_source(folder) != (base, video, lock) or replay(folder, base, video) != source:
+    views = original_views(folder, base) if coverage else None
+    gaps = sweep(video, lock, source["rows"], duration_seconds(video), cache, only, coverage=coverage)
+    if (verified_source(folder) != (base, video, lock) or replay(folder, base, video) != source
+            or coverage and original_views(folder, base) != views):
         raise ValueError("changed review during scan")
-    return pack(base["title"], video, lock, source, gaps)
+    return pack(base["title"], video, lock, source, gaps, views=views)
 
 
 def render(out, matches):
@@ -56,12 +64,14 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--cache", type=Path, required=True)
     parser.add_argument("--cached-only", action="store_true", help="require existing court and replay observations")
+    parser.add_argument("--coverage", action="store_true",
+                        help="also review sparse flight in pauses and visible contacts after a hidden serve")
     args = parser.parse_args()
     for path in (args.out, args.cache, *args.folders):
         local(path)
     if args.out.exists() or args.out.resolve() in (args.cache.resolve(), *args.cache.resolve().parents):
         parser.error("use a new output directory separate from the cache")
-    matches = [process(f, args.cache, args.cached_only) for f in args.folders]
+    matches = [process(f, args.cache, args.cached_only, args.coverage) for f in args.folders]
     render(args.out, matches)
     print(args.out/"index.html")
     for match in matches:
