@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VolleyTag · Дополнительные моменты</title>
+<style>
+*{box-sizing:border-box}
+body{background:#0f171e;color:#eff4f8;font:16px/1.45 system-ui,sans-serif;margin:0}
+main{width:min(94%,1000px);margin:3vh auto}
+header,nav,footer,.line{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+header,.line{justify-content:space-between}
+header{color:#a5b7c8;font-size:14px}b{color:#8ce5c5;letter-spacing:1px}
+nav{margin:18px 0}
+button{color:inherit;background:#253643;border:0;border-radius:9px;padding:10px 16px;font:inherit;font-weight:550;cursor:pointer}
+button:hover{background:#314859}
+button:disabled{opacity:.42;cursor:default}
+button[aria-pressed=true]{color:#102d21;background:#82f1c6}
+[hidden]{display:none}
+h1{font-size:clamp(18px,2.4vw,25px);margin:0}
+#count,#message{color:#becdda}
+#message{font-size:15px;margin:6px 0 12px}
+#result{color:#89eaca;font-weight:650;margin-right:8px}
+#result.warn{color:#ffcb84}
+video{width:100%;aspect-ratio:16/9;display:block;max-height:58vh;background:black;border-radius:12px}
+footer{margin-top:12px}
+#next{margin-left:auto;background:#badeff;color:#15232f}
+#clock{font-variant-numeric:tabular-nums;font-size:14px}
+@media(max-width:670px){
+ main{margin:14px auto}
+ nav{margin:12px 0;align-items:stretch}
+ nav button{flex:1;padding:9px 5px}
+ button{font-size:14px;padding:9px}
+ #clock{order:5;width:100%;font-size:13px}
+ footer{gap:6px}
+}
+</style>
+<main>
+<header><b>VOLLEYTAG</b><span>Только просмотр</span></header>
+<nav aria-label="Подборки">
+  <button id="picks">Дополнительно</button>
+  <button id="gaps">Между играми</button>
+  <button id="all">Вся подборка</button>
+</nav>
+<div class="line"><h1 id="title"></h1><span id="count"></span></div>
+<p id="message"><span id="result"></span><span id="why"></span></p>
+<video playsinline muted controls preload="metadata"></video>
+<footer>
+  <button id="prev">Назад</button>
+  <button id="back">−3 с</button>
+  <button id="forward">+3 с</button>
+  <button id="speed">1×</button>
+  <button id="jump">К отметке</button>
+  <span id="clock"></span>
+  <button id="next">Дальше</button>
+</footer>
+</main>
+<script type="application/json" id="matches">__RECALL__</script>
+<script>
+"use strict";
+const $=id=>document.getElementById(id), v=document.querySelector("video");
+const clips=JSON.parse($("matches").textContent).flatMap(match=>
+  match.items.map(c=>({...c, video:match.video, title:match.title})));
+const groups={
+  picks:clips.filter(c=>c.reason==="aligned"),
+  gaps:clips.filter(c=>!c.id),
+  all:clips.filter(c=>c.id)
+};
+const why={
+  aligned:"Два просмотра указали на один момент. Розыгрыш остался в очереди проверки.",
+  kept:"Розыгрыш из исходного автоотбора.",
+  score:"Счёт требует проверки. В паузе могли показать повтор или исправить цифры.",
+  interrupted:"Картинка прерывалась. Исход и участие остаются под вопросом.",
+  flight:"Между играми виден полёт мяча. Это может быть и обычный возврат мяча."
+};
+let group, index, clip, rate=1;
+function clock(t) {
+  return Math.floor(t/60)+":"+String(Math.floor(t%60)).padStart(2,"0");
+}
+function seek(t, play=false) {
+  if (!clip || !v.readyState) return;
+  v.currentTime=Math.max(clip.start,Math.min(t,clip.end-.02));
+  if (play) v.play().catch(()=>{});
+}
+function show() {
+  const [key, pos]=location.hash.slice(1).split("/");
+  group=Object.hasOwn(groups,key) && groups[key].length ? key :
+    Object.keys(groups).find(k=>groups[k].length);
+  for (const [k,items] of Object.entries(groups)) {
+    $(k).disabled=!items.length;
+    $(k).setAttribute("aria-pressed",String(group===k));
+  }
+  if (!group) {
+    $("title").textContent="Дополнительных моментов нет";
+    document.querySelector("footer").hidden=v.hidden=true;
+    return;
+  }
+  const items=groups[group];
+  index=Number.isInteger(+pos) && +pos>=1 && +pos<=items.length ? +pos-1 : 0;
+  clip=items[index];
+  $("title").textContent=clip.title+" · "+(clip.id?"№"+clip.id.slice(1):clock(clip.start))+" · Партия "+clip.game;
+  $("count").textContent=(index+1)+" из "+items.length;
+  $("why").textContent=clip.note || why[clip.reason];
+  $("result").textContent=clip.comparison || "";
+  $("result").className=clip.warning?"warn":"";
+  $("prev").disabled=index===0;
+  $("next").disabled=index===items.length-1;
+  $("jump").hidden=clip.focus==null;
+  $("speed").textContent=rate===1?"1×":"0,5×";
+  v.pause();
+  const file=clip.video;
+  const start=()=>{
+    v.playbackRate=rate;
+    seek(group==="all" || clip.focus==null ? clip.start : clip.focus-2,true);
+  };
+  if (v.getAttribute("src")!==file || !v.readyState) {
+    v.onloadedmetadata=start;
+    v.src=file;
+  } else start();
+}
+v.ontimeupdate=()=>{
+  if (!clip || v.seeking) return;
+  $("clock").textContent=clock(v.currentTime)+" / "+clock(clip.end);
+  if (v.currentTime>=clip.end) v.pause();
+};
+v.onplay=()=>{
+  if (clip && (v.currentTime>=clip.end || v.currentTime<clip.start)) seek(clip.start);
+};
+v.onerror=()=>{$("why").textContent="Не удалось открыть исходную запись. Проверь локальный сервер."};
+for (const k of Object.keys(groups)) $(k).onclick=()=>{location.hash=k+"/1"};
+$("prev").onclick=()=>{location.hash=group+"/"+index};
+$("next").onclick=()=>{location.hash=group+"/"+(index+2)};
+$("back").onclick=()=>seek(v.currentTime-3);
+$("forward").onclick=()=>seek(v.currentTime+3);
+$("jump").onclick=()=>seek(clip.focus-1,true);
+$("speed").onclick=()=>{
+  rate=rate===1?.5:1;
+  v.playbackRate=rate;
+  $("speed").textContent=rate===1?"1×":"0,5×";
+};
+onhashchange=show;
+show();
+</script>
+</html>
