@@ -70,13 +70,13 @@ def landmarks(evidence):
 
 def sheet(video, item, evidence, dest, hints=()):
     """Seven crops per contact, 80 ms apart. Never repeat an unavailable boundary frame."""
-    import cv2
-    import numpy as np
     marks = list(landmarks(evidence))
     extra = [("?", h["hit"]) for h in hints if ("?", h["hit"]) not in marks]
     marks = sorted(extra+marks, key=lambda mark: mark[1]["time_s"])
     if len(marks) < 2 and not hints:
         return False
+    import cv2
+    import numpy as np
     start, end = interval(item)
     side = 204
     canvas = np.zeros((len(marks)*side, 7*side, 3), dtype=np.uint8)
