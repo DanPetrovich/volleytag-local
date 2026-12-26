@@ -33,15 +33,15 @@ def pack(title, video, lock, source, gaps, *, views=None):
                 **picks)
 
 
-def process(folder, cache, only, coverage=False, short_play=False):
+def process(folder, cache, only, coverage=False, short_play=False, formation=False, motion_audit=False):
     from detect_nonmatch_intervals import duration_seconds
     from night_tracking import original_views
     base, video, lock = verified_source(folder)
     source = replay(folder, base, video)
-    coverage = coverage or short_play
+    coverage = coverage or short_play or formation or motion_audit
     views = original_views(folder, base) if coverage else None
     gaps = sweep(video, lock, source["rows"], duration_seconds(video), cache, only,
-                 coverage=coverage, short_play=short_play)
+                 coverage=coverage, short_play=short_play, formation=formation, motion_audit=motion_audit)
     if (verified_source(folder) != (base, video, lock) or replay(folder, base, video) != source
             or coverage and original_views(folder, base) != views):
         raise ValueError("changed review during scan")
@@ -73,13 +73,18 @@ def main():
     parser.add_argument("folders", type=Path, nargs="+", help="completed morning or recovered directories")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--cache", type=Path, required=True)
-    parser.add_argument("--cached-only", action="store_true", help="require existing court and replay observations")
+    parser.add_argument("--cached-only", action="store_true", help="require all observations in cache")
     parser.add_argument("--coverage", action="store_true",
                         help="also review sparse flight in pauses and visible contacts after a hidden serve")
     parser.add_argument("--short-play", action="store_true",
                         help="include coverage and flag possible ball returns for review")
+    parser.add_argument("--formation", action="store_true",
+                        help="include short play and look for team movement with a local person detector")
+    parser.add_argument("--motion-audit", action="store_true",
+                        help="include formation and review even motion rises without a confirmed layout")
     parser.add_argument("--checked-pauses", type=Path, help="local visual decisions for this exact search")
     args = parser.parse_args()
+    args.short_play = args.short_play or args.formation or args.motion_audit
     if args.checked_pauses:
         if not args.short_play:
             parser.error("--checked-pauses requires --short-play")
@@ -88,7 +93,8 @@ def main():
         local(path)
     if args.out.exists() or args.out.resolve() in (args.cache.resolve(), *args.cache.resolve().parents):
         parser.error("use a new output directory separate from the cache")
-    matches = [process(f, args.cache, args.cached_only, args.coverage, args.short_play) for f in args.folders]
+    matches = [process(f, args.cache, args.cached_only, args.coverage, args.short_play,
+                       args.formation, args.motion_audit) for f in args.folders]
     review = read(args.checked_pauses) if args.checked_pauses else None
     if args.checked_pauses and not isinstance(review, dict):
         parser.error("invalid pause review file")

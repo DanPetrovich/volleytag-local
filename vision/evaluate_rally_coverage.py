@@ -1,4 +1,4 @@
-"""Remove each rally in turn from a single segment. Measure flight search without score hints."""
+"""Hide one rally at a time and measure recovery without score hints."""
 
 import argparse
 import json
@@ -10,6 +10,7 @@ from night_referee import exclusions
 from paired_review import digest
 from rally_coverage import extended_proposals
 from rally_recall import proposals, samples, spaces
+from serve_formation import live, starts, windows
 from short_play import short_proposals
 
 
@@ -48,12 +49,30 @@ def coverage(hidden, times, clips):
             any(c["start"] <= start and end <= c["end"] for c in supported))
 
 
-def compare_cases(cases, short_play=False):
+def formation_errors(hidden, stamps, gap):
+    """Only credit a nearby onset with its own playback window, never merged padding."""
+    return [abs(t-hidden["start"]) for t in stamps if abs(t-hidden["start"]) <= 1.5
+            and any(c["start"] <= hidden["start"] and hidden["end"] <= c["end"]
+                    for c in windows([t], gap, []))]
+
+
+def compare_cases(cases, short_play=False, formation=False):
+    short_play = short_play or formation
     names = ("strict", "extended", "main", "with_reserve") if short_play else ("strict", "extended")
+    if formation:
+        names += ("formation", "combined")
     report = {name: dict(hidden=0, found=0, full=0, pauses=0, alerts=0, seconds=0.) for name in names}
     if short_play:
         report["main"].update(lost=0, recovered=0, lost_full=0, recovered_full=0)
-    for hidden, gap, frames, times in cases:
+    if formation:
+        report["combined"].update(recovered_full=0, lost_full=0, missed_no_flight=0,
+                                  recovered_no_flight=0, extra_alerts=0)
+        report["formation"].update(within_one_second=0)
+    for case in cases:
+        if formation:
+            hidden, gap, frames, times, stamps = case
+        else:
+            hidden, gap, frames, times = case
         results = {}
         variants = dict(strict=proposals(times, gap) if gap else [],
                         extended=extended_proposals(times, gap) if gap else [])
@@ -61,6 +80,14 @@ def compare_cases(cases, short_play=False):
             all_clips = short_proposals(times, gap, frames) if gap else []
             variants["main"] = [c for c in all_clips if c["route"] != "reserve"]
             variants["with_reserve"] = all_clips
+        if formation:
+            variants["formation"] = windows(stamps, gap, [])
+            variants["combined"] = windows(stamps, gap, all_clips)
+            if hidden is None:
+                report["combined"]["extra_alerts"] += bool(stamps and not all_clips)
+            else:
+                errors = formation_errors(hidden, stamps, gap)
+                report["formation"]["within_one_second"] += any(e <= 1 for e in errors)
         for name, clips in variants.items():
             counts = report[name]
             if hidden is None:
@@ -69,7 +96,22 @@ def compare_cases(cases, short_play=False):
                 counts["seconds"] += sum(c["end"]-c["start"] for c in clips)
                 continue
             counts["hidden"] += 1
-            found, full = results[name] = coverage(hidden, times, clips)
+            if name == "formation":
+                found = full = bool(errors)
+            elif name == "combined":
+                retained = [c for c in all_clips if any(
+                    m["start"] <= c["start"] and c["end"] <= m["end"] for m in clips)]
+                prior, prior_full = coverage(hidden, times, retained)
+                old_full = results["with_reserve"][1]
+                found, full = prior or bool(errors), prior_full or bool(errors)
+                counts["recovered_full"] += full and not old_full
+                counts["lost_full"] += old_full and not full
+                if not old_full and not any(hidden["start"] <= t <= hidden["end"] for t in times):
+                    counts["missed_no_flight"] += 1
+                    counts["recovered_no_flight"] += full
+            else:
+                found, full = coverage(hidden, times, clips)
+            results[name] = found, full
             counts["found"] += found
             counts["full"] += full
         if short_play and hidden is not None:
@@ -101,28 +143,44 @@ def main():
     parser.add_argument("--cache", type=Path, required=True)
     parser.add_argument("--cached-only", action="store_true")
     parser.add_argument("--short-play", action="store_true", help="compare main queue and reserve")
+    parser.add_argument("--formation", action="store_true", help="also measure independent formation cues")
+    parser.add_argument("--motion-audit", action="store_true",
+                        help="measure all motion rises before filtering by layout")
     parser.add_argument("--max-duration", type=float, help="only hide rallies up to this many seconds")
     args = parser.parse_args()
     if args.max_duration is not None and not (0 < args.max_duration < float("inf")):
         parser.error("expected a positive duration")
     rows = json.loads(args.intervals.read_text(encoding="utf-8"))
     lock = digest(args.video)
+    if args.formation and not args.motion_audit:
+        from formation_view import Layouts
+        layouts = Layouts(args.cache, args.cached_only)
+    add_motion = args.formation or args.motion_audit
+    args.short_play = args.short_play or add_motion
 
     def observe(gap):
         if not gap:
-            return [], []
+            return ([], [], []) if add_motion else ([], [])
         frames = samples(args.video, lock, gap, args.cache, args.cached_only)
         times = airborne(frames, [])
         cues = short_proposals(times, gap, frames) if args.short_play else extended_proposals(times, gap)
-        if not cues:
-            return frames, times
-        mask = exclusions(args.video, lock, max(0, gap["start"]-60),
-                          min(args.end, gap["end"]+60), args.cache, args.cached_only)
-        return frames, airborne(frames, mask)
+        stamps = []
+        if args.motion_audit:
+            stamps = starts(frames)
+        elif args.formation:
+            stamps = starts(frames, lambda t: layouts.scan(args.video, lock, t))
+        if cues or stamps:
+            mask = exclusions(args.video, lock, max(0, gap["start"]-60),
+                              min(args.end, gap["end"]+60), args.cache, args.cached_only)
+            times = airborne(frames, mask)
+            stamps = live(stamps, mask)
+        return (frames, times, stamps) if add_motion else (frames, times)
 
     cases = ((h, g, *observe(g)) for h, g in trials(rows, args.start, args.end)
              if h is None or args.max_duration is None or h["end"]-h["start"] <= args.max_duration)
-    report = compare_cases(cases, args.short_play)
+    report = compare_cases(cases, args.short_play, add_motion)
+    if args.motion_audit:
+        report["motion"] = report.pop("formation")
     if lock != digest(args.video):
         raise ValueError("video changed during evaluation")
     print(json.dumps(report, indent=2))

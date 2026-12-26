@@ -99,9 +99,15 @@ def extra_picks(rows):
     return [{"id": r["id"], "time": t} for r in rows if (t := aligned_touch(r)) is not None]
 
 
-def sweep(video, lock, rows, duration, cache, only=False, *, coverage=False, short_play=False):
+def sweep(video, lock, rows, duration, cache, only=False, *, coverage=False, short_play=False,
+          formation=False, motion_audit=False):
     """Keep the original gaps available even if a replay mask suppresses all their cues."""
     from broadcast_check import interruptions
+    if formation or motion_audit:
+        from formation_view import Layouts
+        from serve_formation import live as live_starts, starts, windows
+        layouts = Layouts(cache, only)
+        short_play = True
     if short_play:
         from short_play import short_proposals
     elif coverage:
@@ -117,6 +123,11 @@ def sweep(video, lock, rows, duration, cache, only=False, *, coverage=False, sho
         frames = samples(video, lock, gap, cache, only)
         cues = propose(airborne(frames, []), gap, frames) if frames else []
         issues = interruptions(frames, [scan_bounds(gap)]) if frames else []
+        stamps = []
+        if (formation or motion_audit) and not (gap["check"] or issues):
+            verified = starts(frames, lambda t: layouts.scan(video, lock, t))
+            stamps = starts(frames) if motion_audit else verified
+            cues = windows(stamps, gap, cues, verified=verified)
         if not (cues or gap["check"] or issues):
             continue
         if cues:
@@ -124,6 +135,8 @@ def sweep(video, lock, rows, duration, cache, only=False, *, coverage=False, sho
             banned = exclusions(video, lock, max(0, gap["start"]-60),
                                 min(duration, gap["end"]+60), cache, only)
             live = propose(airborne(frames, banned), gap, frames)
+            if stamps:
+                live = windows(live_starts(stamps, banned), gap, live, verified=verified)
         else:
             live = []
         found.append(dict(gap, clips=live, unfiltered=cues, interruptions=issues))
@@ -149,7 +162,12 @@ def playlist(rows, gaps):
         else:
             for clip in gap["clips"]:
                 route = clip.get("route")
-                reason = {"reserve": "return", "rescued": "reaction"}.get(route, "flight")
+                if route in ("formation", "motion"):
+                    reason = route
+                    focus = clip.get("unverified", clip["onsets"])[0]
+                else:
+                    reason = {"reserve": "return", "rescued": "reaction"}.get(route, "flight")
+                    focus = clip["arcs"][0]["lo"]
                 items.append(dict(start=clip["start"], end=clip["end"], game=gap["game"],
-                                  reason=reason, focus=clip["arcs"][0]["lo"]))
+                                  reason=reason, focus=focus))
     return dict(extras=extras, items=sorted(items, key=lambda a: a["start"]))
