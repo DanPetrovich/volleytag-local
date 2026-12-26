@@ -119,7 +119,8 @@ def assess(row, events, typed, updates, team_row, next_start=None):
                 winner=score if state == "consistent" else None)
 
 
-def run(folder, output, cache, box, team_row=None, rallies=None, device="cpu", only=False):
+def run(folder, output, cache, box, team_row=None, rallies=None, device="cpu", only=False,
+        *, court=False, wall=None, wall_team=None, wall_font=None):
     local(output)
     local(cache)
     crop(box)
@@ -133,6 +134,20 @@ def run(folder, output, cache, box, team_row=None, rallies=None, device="cpu", o
     if not selected <= ids:
         raise ValueError("unknown rally")
     gaps = list(openings(rows))
+    if (wall is None) != (wall_font is None):
+        raise ValueError("use --wall and --wall-font together")
+    if wall_team and wall is None:
+        raise ValueError("wall sides require wall fields")
+    if court or wall is not None:
+        from court_review import audit, side_map
+        from court_view import observe as court_frames, regions
+        from wall_calibration import load
+        regions(wall)
+        atlas, calibration = load(wall_font) if wall is not None else (None, None)
+        sides = side_map(wall_team)
+        if sides.keys() - {row["set"] for row in rows}:
+            raise ValueError("unknown set for wall side")
+        observed = []
     detector = Observations(cache, device, only)
     frames, digits, blocked = [], [], []
     video_lock = data["video_sha256"]
@@ -147,6 +162,8 @@ def run(folder, output, cache, box, team_row=None, rallies=None, device="cpu", o
         frames.extend(detector.scan(video, video_lock, box, lo, hi))
         digits.extend(observe(video, video_lock, lo, hi, cache, only))
         blocked.extend(exclusions(video, video_lock, lo, hi, cache, only))
+        if court or wall is not None:
+            observed.extend(court_frames(video, video_lock, lo, hi, wall, cache, only))
     events = gestures(frames, blocked)
     updates = [u for u in changes(digits) if not any(a <= u["t"] <= b for a, b in blocked)]
     typed = contextual(events, rows)
@@ -161,6 +178,9 @@ def run(folder, output, cache, box, team_row=None, rallies=None, device="cpu", o
         raise ValueError("changed forecast")
     packet = dict(forecast=lock, pose=detector.version, box=box, team_row=team_row,
                   rows=results, openings=pending, signals=events, review_only=True)
+    if court or wall is not None:
+        packet["court"] = audit(rows, results, pending, observed, wall, sides, blocked, events, updates, atlas)
+        packet["court"]["calibration"] = calibration
     output.mkdir(mode=0o700, parents=True, exist_ok=False)
     save_once(output/"referee.json", encode(packet))
     return packet
@@ -177,9 +197,16 @@ def main():
     parser.add_argument("--device", default="cpu", choices=("cpu", "mps", "cuda"))
     parser.add_argument("--cache", type=Path, default=Path("vision/runs/referee-cache"))
     parser.add_argument("--cached-only", action="store_true")
+    parser.add_argument("--court", action="store_true", help="include diagnostic ball flights")
+    parser.add_argument("--wall", type=int, nargs=8, metavar="XY",
+                        help="left and right score L T R B fields at 1280x720, implies --court")
+    parser.add_argument("--wall-font", type=Path, help="local calibration of whole score fields")
+    parser.add_argument("--wall-team", action="append", metavar="SET=SIDE",
+                        help="team field on the wall for a set, e.g. 1=left. Repeat per set")
     args = parser.parse_args()
     report = run(args.folder, args.output, args.cache, args.box, args.team_row, args.rallies,
-                 args.device, args.cached_only)
+                 args.device, args.cached_only, court=args.court, wall=args.wall, wall_team=args.wall_team,
+                 wall_font=args.wall_font)
     print(args.output/"referee.json", len(report["rows"]), len(report["openings"]))
 
 
