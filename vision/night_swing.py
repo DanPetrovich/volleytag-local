@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 
 from action_audit import predict
+from contact_landing import LandingReview
 from contact_retry import Retry, retry
 from dig_continuation import recover
 from dig_motion import scan as colour_scan
@@ -52,7 +53,7 @@ def supported_target(result):
 
 
 def review(video, lock, item, profile, detector, detail, independent=False, repair=False,
-           owner=None, retry_pose=None, team_owners=False):
+           owner=None, retry_pose=None, team_owners=False, landing=None):
     side, net = geometry(profile, item)
     frames = detector.scan(video, lock, item)
 
@@ -87,13 +88,17 @@ def review(video, lock, item, profile, detector, detail, independent=False, repa
                                  observed["first"], record["recovery"], close)
             assign(record, first)
             chain = observed["sequence"] or record["recovery"]["sequence"]
-            if team_owners and chain:
+            if (team_owners or landing is not None) and chain:
                 record["continuation"] = {}
                 for position in ("second", "third"):
                     point = chain[position]
                     result = owner.inspect(video, lock, item, point, side, net, profile["orange"], close)
                     row = {}
                     assign(row, dict(result, point=point, shifted=False))
+                    if landing is not None:
+                        row["landing"] = landing.inspect(video, lock, item, row, side, net,
+                                                         profile["orange"], position == "third",
+                                                         retry_pose)
                     record["continuation"][position] = row
     return record
 
@@ -164,13 +169,20 @@ def sheet(video, item, evidence, dest, hints=(), recovery=None, owner=None, cont
                 cv2.putText(patch, line, (5, 17), 0, .47, (0, 0, 0), 3, cv2.LINE_AA)
                 cv2.putText(patch, line, (5, 17), 0, .47, color, 1, cv2.LINE_AA)
                 guess = owner if label in ("1", "1?") else None
+                check = None
                 if continuation and label in ("2?", "3?"):
-                    guess = continuation["second" if label == "2?" else "third"]["owner"]
+                    entry = continuation["second" if label == "2?" else "third"]
+                    guess = entry["owner"]
+                    check = entry.get("landing")
                 if guess:
                     player = guess["player"]
                     note = "?" if player == "unknown" else f'{player}?  {guess["part"]}'
                     if player == "51" and not supported_target(guess):
                         note = "check number"
+                    if check:
+                        selected = check["review_player"]
+                        note = {"51": "51?", "57": "57?", "other": "teammate?",
+                                "unknown": "check player"}[selected]
                     cv2.putText(patch, note, (6, side-9), 0, .5, (0, 0, 0), 3, cv2.LINE_AA)
                     cv2.putText(patch, note, (6, side-9), 0, .5, color, 1, cv2.LINE_AA)
                 canvas[row*side:(row+1)*side, col*side:(col+1)*side] = patch
@@ -187,7 +199,7 @@ def sheet(video, item, evidence, dest, hints=(), recovery=None, owner=None, cont
 
 def run(folder, profile, output, cache, device="cpu", cached_only=False, sheets=False,
         independent=False, repair=False, owner=False, offset_search=False, retry_pose=None,
-        team_owners=False):
+        team_owners=False, landing=False):
     local(output)
     local(cache)
     raw, lock = snapshot(folder)
@@ -199,19 +211,21 @@ def run(folder, profile, output, cache, device="cpu", cached_only=False, sheets=
             raise ValueError("proposal outside rally")
     detector = Detector(cache, device, cached_only)
     detail = Detail(detector)
+    team_owners = team_owners or landing
     use_owner = owner or offset_search or retry_pose or team_owners
     inspector = OwnerReview(detector, offset_search) if use_owner else None
     extra = None
     if retry_pose is not None:
         local(retry_pose, ".pt")
         extra = Retry(inspector.limbs, retry_pose)
+    landing_review = LandingReview(inspector.limbs) if landing else None
     output.mkdir(mode=0o700, parents=True, exist_ok=False)
     if not cached_only:
         cache.mkdir(mode=0o700, parents=True, exist_ok=True)
     records = []
     for i, item in enumerate(items, 1):
         record = review(video, video_lock, item, profile, detector, detail, independent, repair,
-                        inspector, extra, team_owners)
+                        inspector, extra, team_owners, landing_review)
         path = output/f"contact-{i:03}.jpg"
         if sheets and sheet(video, item, record["evidence"], path, record.get("isolated", ()),
                             record.get("recovery"), record.get("owner"), record.get("continuation")):
@@ -228,6 +242,8 @@ def run(folder, profile, output, cache, device="cpu", cached_only=False, sheets=
                       team_owners=team_owners)
     if extra is not None:
         report["retry_version"] = extra.extra.version
+    if landing_review is not None:
+        report["landing_version"] = landing_review.court.version
     save_once(output/"swing.json", encode(report))
     return report
 
@@ -245,6 +261,7 @@ def main():
     parser.add_argument("--repair", action="store_true", help="inspect obscured turns and team contacts")
     parser.add_argument("--owner", action="store_true", help="also check player and limb at first contact")
     parser.add_argument("--team-owners", action="store_true", help="also check each linked follow-up")
+    parser.add_argument("--landing", action="store_true", help="also follow the hitter after the turn")
     parser.add_argument("--retry-pose", type=Path, help="trusted local YOLO pose weights for missed limbs")
     parser.add_argument("--offset-search", action="store_true", help="also inspect nearby missed turns")
     args = parser.parse_args()
@@ -252,7 +269,7 @@ def main():
     local(args.profile, ".json")
     report = run(args.folder, read(args.profile), args.output, args.cache,
                  args.device, args.cached_only, args.sheets, args.independent, args.repair,
-                 args.owner, args.offset_search, args.retry_pose, args.team_owners)
+                 args.owner, args.offset_search, args.retry_pose, args.team_owners, args.landing)
     print(args.output/"swing.json", len(report["items"]))
 
 
