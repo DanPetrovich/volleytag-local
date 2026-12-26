@@ -39,6 +39,7 @@ footer{margin-top:12px}
 <nav aria-label="Подборки">
   <button id="picks">Дополнительно</button>
   <button id="gaps">Между играми</button>
+  <button id="reserve" hidden>Резерв</button>
   <button id="all">Вся подборка</button>
 </nav>
 <div class="line"><h1 id="title"></h1><span id="count"></span></div>
@@ -50,6 +51,7 @@ footer{margin-top:12px}
   <button id="forward">+3 с</button>
   <button id="speed">1×</button>
   <button id="jump">К отметке</button>
+  <button id="context" hidden>По 8 с до и после</button>
   <span id="contacts"></span>
   <span id="clock"></span>
   <button id="next">Дальше</button>
@@ -63,18 +65,33 @@ const clips=JSON.parse($("matches").textContent).flatMap(match=>
   match.items.map(c=>({...c, video:match.video, title:match.title})));
 const groups={
   picks:clips.filter(c=>["aligned","partial"].includes(c.reason)),
-  gaps:clips.filter(c=>!c.id),
-  all:clips.filter(c=>c.id)
+  gaps:clips.filter(c=>!c.id && !c.reviewed_idle),
+  all:clips.filter(c=>c.id),
+  reserve:clips.filter(c=>c.reviewed_idle)
 };
+$("reserve").hidden=!groups.reserve.length;
+if(groups.reserve.length) {
+  $("gaps").textContent="Паузы · "+groups.gaps.length;
+  $("reserve").textContent="Резерв · "+groups.reserve.length;
+}
 const why={
   aligned:"Два просмотра указали на один момент. Розыгрыш остался в очереди проверки.",
   partial:"Начало скрыто. В видимой части оба просмотра нашли несколько касаний. Проверь их отдельно.",
   kept:"Розыгрыш из исходного автоотбора.",
   score:"Счёт требует проверки. В паузе могли показать повтор или исправить цифры.",
   interrupted:"Картинка прерывалась. Исход и участие остаются под вопросом.",
+  return:"Возможен возврат мяча. Посмотри продолжение, короткую подачу легко пропустить.",
+  reaction:"Мяч мелькнул в кадре, и движение на площадке усилилось. Здесь возможна короткая игра.",
   flight:"Между играми виден полёт мяча. Это может быть и обычный возврат мяча."
 };
 let group, index, clip, rate=1;
+function context(on) {
+  const original=groups[group][index];
+  clip=on ? {...original,start:Math.max(0,original.start-8),end:original.end+8} : original;
+  $("context").hidden=Boolean(original.id);
+  $("context").setAttribute("aria-pressed",String(on));
+  $("context").textContent=on?"Только эпизод":"По 8 с до и после";
+}
 function clock(t) {
   return Math.floor(t/60)+":"+String(Math.floor(t%60)).padStart(2,"0");
 }
@@ -98,11 +115,11 @@ function show() {
   }
   const items=groups[group];
   index=Number.isInteger(+pos) && +pos>=1 && +pos<=items.length ? +pos-1 : 0;
-  clip=items[index];
+  context(false);
   $("title").textContent=clip.title+" · "+(clip.id?"№"+clip.id.slice(1):clock(clip.start))+" · Партия "+clip.game;
   $("count").textContent=(index+1)+" из "+items.length;
   $("why").textContent=clip.note || why[clip.reason];
-  $("result").textContent=clip.comparison || "";
+  $("result").textContent=clip.comparison || (clip.reviewed_idle?"Проверено по видео.":"");
   $("result").className=clip.warning?"warn":"";
   $("prev").disabled=index===0;
   $("next").disabled=index===items.length-1;
@@ -118,7 +135,7 @@ function show() {
   const file=clip.video;
   const start=()=>{
     v.playbackRate=rate;
-    seek(group==="all" || clip.focus==null ? clip.start : clip.focus-2,true);
+    seek(!clip.id || group==="all" || clip.focus==null ? clip.start : clip.focus-2,true);
   };
   if (v.getAttribute("src")!==file || !v.readyState) {
     v.onloadedmetadata=start;
@@ -127,7 +144,7 @@ function show() {
 }
 v.ontimeupdate=()=>{
   if (!clip || v.seeking) return;
-  $("clock").textContent=clock(v.currentTime)+" / "+clock(clip.end);
+  $("clock").textContent=clock(v.currentTime)+" / "+clock(Math.min(clip.end,v.duration||clip.end));
   if (v.currentTime>=clip.end) v.pause();
 };
 v.onplay=()=>{
@@ -140,6 +157,10 @@ $("next").onclick=()=>{location.hash=group+"/"+(index+2)};
 $("back").onclick=()=>seek(v.currentTime-3);
 $("forward").onclick=()=>seek(v.currentTime+3);
 $("jump").onclick=()=>seek(clip.focus-1,true);
+$("context").onclick=()=>{
+  context($("context").getAttribute("aria-pressed")!=="true");
+  seek(clip.start,true);
+};
 $("speed").onclick=()=>{
   rate=rate===1?.5:1;
   v.playbackRate=rate;

@@ -99,18 +99,23 @@ def extra_picks(rows):
     return [{"id": r["id"], "time": t} for r in rows if (t := aligned_touch(r)) is not None]
 
 
-def sweep(video, lock, rows, duration, cache, only=False, *, coverage=False):
+def sweep(video, lock, rows, duration, cache, only=False, *, coverage=False, short_play=False):
     """Keep the original gaps available even if a replay mask suppresses all their cues."""
     from broadcast_check import interruptions
-    propose = proposals
-    if coverage:
+    if short_play:
+        from short_play import short_proposals
+    elif coverage:
         from rally_coverage import extended_proposals
-        propose = extended_proposals
+
+    def propose(times, gap, frames):
+        if short_play:
+            return short_proposals(times, gap, frames)
+        return (extended_proposals if coverage else proposals)(times, gap)
 
     found = []
     for gap in spaces(rows, duration):
         frames = samples(video, lock, gap, cache, only)
-        cues = propose(airborne(frames, []), gap) if frames else []
+        cues = propose(airborne(frames, []), gap, frames) if frames else []
         issues = interruptions(frames, [scan_bounds(gap)]) if frames else []
         if not (cues or gap["check"] or issues):
             continue
@@ -118,7 +123,7 @@ def sweep(video, lock, rows, duration, cache, only=False, *, coverage=False):
             # Include context on either side, to see both edges of an instant replay.
             banned = exclusions(video, lock, max(0, gap["start"]-60),
                                 min(duration, gap["end"]+60), cache, only)
-            live = propose(airborne(frames, banned), gap)
+            live = propose(airborne(frames, banned), gap, frames)
         else:
             live = []
         found.append(dict(gap, clips=live, unfiltered=cues, interruptions=issues))
@@ -143,6 +148,8 @@ def playlist(rows, gaps):
                               reason=reason, focus=None))
         else:
             for clip in gap["clips"]:
+                route = clip.get("route")
+                reason = {"reserve": "return", "rescued": "reaction"}.get(route, "flight")
                 items.append(dict(start=clip["start"], end=clip["end"], game=gap["game"],
-                                  reason="flight", focus=clip["arcs"][0]["lo"]))
+                                  reason=reason, focus=clip["arcs"][0]["lo"]))
     return dict(extras=extras, items=sorted(items, key=lambda a: a["start"]))
