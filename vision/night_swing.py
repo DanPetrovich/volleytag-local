@@ -5,10 +5,12 @@ import os
 from pathlib import Path
 
 from action_audit import predict
+from contact_retry import Retry, retry
 from dig_continuation import recover
 from dig_motion import scan as colour_scan
 from night_dig import candidates
 from night_tracker import profile_geometry
+from owner_review import OwnerReview
 from paired_review import digest, encode, local, read, save_once, snapshot
 from swing_chain import actor, analyze, suggestion, turns
 from swing_detail import CROP, Detail, region
@@ -41,12 +43,34 @@ def isolated(frames, points, stamp, side, net, detail):
             yield dict(hit=point, wide=wide, close=close)
 
 
-def review(video, lock, item, profile, detector, detail, independent=False, repair=False):
+def supported_target(result):
+    """Keep number-only guesses available for review without treating them as confirmed."""
+    if result["player"] != "51":
+        return False
+    counts = result["votes"]
+    return sum((counts["number51"] >= 1, counts["shoes"] >= 3, counts["detector"] >= 2)) >= 2
+
+
+def review(video, lock, item, profile, detector, detail, independent=False, repair=False,
+           owner=None, retry_pose=None, team_owners=False):
     side, net = geometry(profile, item)
     frames = detector.scan(video, lock, item)
 
     def close(point):
         return detail.scan(video, lock, item, point)
+
+    def assign(row, first):
+        row["owner"] = first
+        if (retry_pose is not None and first["reason"] in ("no_limb", "identity")
+                and first["part"] != "foot"):
+            point = first["point"]
+            wide = owner.limbs.scan(video, lock, item, point)
+            poses = retry_pose.scan(video, lock, item, point, wide)
+            extra = retry(first, poses, point, side, net, profile["orange"])
+            row["owner_initial"] = first
+            if extra:
+                row["owner"] = dict(extra, point=point, shifted=False, reason="retry_pose")
+        row["supported_51"] = supported_target(row["owner"])
 
     stamp = item["time_s"]
     observed = analyze(frames, stamp, side, net, close)
@@ -55,9 +79,22 @@ def review(video, lock, item, profile, detector, detail, independent=False, repa
     if independent:
         points = turns([(f["t"], f["balls"]) for f in frames])
         record["isolated"] = list(isolated(frames, points, stamp, side, net, close))
-    if repair:
+    if repair or owner is not None:
         motion = [] if observed["sequence"] else colour_scan(detector, video, lock, item, frames)
         record["recovery"] = recover(frames, motion, stamp, side, net, close, observed)
+        if owner is not None:
+            first = owner.review(video, lock, item, profile, side, net, frames, motion,
+                                 observed["first"], record["recovery"], close)
+            assign(record, first)
+            chain = observed["sequence"] or record["recovery"]["sequence"]
+            if team_owners and chain:
+                record["continuation"] = {}
+                for position in ("second", "third"):
+                    point = chain[position]
+                    result = owner.inspect(video, lock, item, point, side, net, profile["orange"], close)
+                    row = {}
+                    assign(row, dict(result, point=point, shifted=False))
+                    record["continuation"][position] = row
     return record
 
 
@@ -88,10 +125,19 @@ def sheet_marks(evidence, hints, recovery):
     return sorted(extra+marks, key=lambda mark: mark[1]["time_s"])
 
 
-def sheet(video, item, evidence, dest, hints=(), recovery=None):
+def sheet(video, item, evidence, dest, hints=(), recovery=None, owner=None, continuation=None):
     """Keep adjacent frames for a recovered turn. Never pad with a boundary frame."""
     marks = sheet_marks(evidence, hints, recovery)
-    if len(marks) < 2 and not hints and not (recovery and recovery["point"]):
+    if continuation:
+        marks = [(label, p) for label, p in marks if label.rstrip("?") not in ("2", "3")]
+        marks.extend((label, continuation[key]["owner"]["point"])
+                     for label, key in (("2?", "second"), ("3?", "third")))
+        marks.sort(key=lambda mark: mark[1]["time_s"])
+    point = owner.get("point") if owner else None
+    if point and owner["shifted"]:
+        marks.append(("1?", point))
+        marks.sort(key=lambda mark: mark[1]["time_s"])
+    if len(marks) < 2 and not hints and not (recovery and recovery["point"]) and not point:
         return False
     import cv2
     import numpy as np
@@ -101,7 +147,7 @@ def sheet(video, item, evidence, dest, hints=(), recovery=None):
     wanted = {}
     for row, (label, point) in enumerate(marks):
         anchor = round((point["time_s"]-start)*RATE-.5)
-        stride = 1 if label in ("1?", "floor?") else 2
+        stride = 1 if label in ("1?", "floor?") or owner and label == "1" else 2
         for col in range(7):
             wanted.setdefault(anchor+stride*(col-3), []).append((row, col, label, point))
     index = 0
@@ -111,12 +157,22 @@ def sheet(video, item, evidence, dest, hints=(), recovery=None):
                 x, y = region(point)
                 patch = cv2.resize(frame[y:y+CROP, x:x+CROP], (side, side), interpolation=cv2.INTER_AREA)
                 color = (90, 225, 255) if col == 3 else (255, 255, 255)
-                if col == 3 and label in ("1?", "floor?"):
+                if col == 3 and (label in ("1?", "floor?") or owner and label == "1"):
                     centre = (round((point["x"]-x)*side/CROP), round((point["y"]-y)*side/CROP))
                     cv2.circle(patch, centre, 19, color, 1, cv2.LINE_AA)
                 line = f"{label}   {start+(index+.5)/RATE:.2f}"
                 cv2.putText(patch, line, (5, 17), 0, .47, (0, 0, 0), 3, cv2.LINE_AA)
                 cv2.putText(patch, line, (5, 17), 0, .47, color, 1, cv2.LINE_AA)
+                guess = owner if label in ("1", "1?") else None
+                if continuation and label in ("2?", "3?"):
+                    guess = continuation["second" if label == "2?" else "third"]["owner"]
+                if guess:
+                    player = guess["player"]
+                    note = "?" if player == "unknown" else f'{player}?  {guess["part"]}'
+                    if player == "51" and not supported_target(guess):
+                        note = "check number"
+                    cv2.putText(patch, note, (6, side-9), 0, .5, (0, 0, 0), 3, cv2.LINE_AA)
+                    cv2.putText(patch, note, (6, side-9), 0, .5, color, 1, cv2.LINE_AA)
                 canvas[row*side:(row+1)*side, col*side:(col+1)*side] = patch
             index += 1
     if abs(index-(end-start)*RATE) > 2:
@@ -130,7 +186,8 @@ def sheet(video, item, evidence, dest, hints=(), recovery=None):
 
 
 def run(folder, profile, output, cache, device="cpu", cached_only=False, sheets=False,
-        independent=False, repair=False):
+        independent=False, repair=False, owner=False, offset_search=False, retry_pose=None,
+        team_owners=False):
     local(output)
     local(cache)
     raw, lock = snapshot(folder)
@@ -142,23 +199,35 @@ def run(folder, profile, output, cache, device="cpu", cached_only=False, sheets=
             raise ValueError("proposal outside rally")
     detector = Detector(cache, device, cached_only)
     detail = Detail(detector)
+    use_owner = owner or offset_search or retry_pose or team_owners
+    inspector = OwnerReview(detector, offset_search) if use_owner else None
+    extra = None
+    if retry_pose is not None:
+        local(retry_pose, ".pt")
+        extra = Retry(inspector.limbs, retry_pose)
     output.mkdir(mode=0o700, parents=True, exist_ok=False)
     if not cached_only:
         cache.mkdir(mode=0o700, parents=True, exist_ok=True)
     records = []
     for i, item in enumerate(items, 1):
-        record = review(video, video_lock, item, profile, detector, detail, independent, repair)
+        record = review(video, video_lock, item, profile, detector, detail, independent, repair,
+                        inspector, extra, team_owners)
         path = output/f"contact-{i:03}.jpg"
         if sheets and sheet(video, item, record["evidence"], path, record.get("isolated", ()),
-                            record.get("recovery")):
+                            record.get("recovery"), record.get("owner"), record.get("continuation")):
             record["sheet"] = path.name
         records.append(record)
     if digest(video) != video_lock:
         raise ValueError("video changed during review")
     report = dict(forecast=lock, video_sha256=video_lock, profile=profile, device=device,
                   observations=detail.version, review_only=True, independent=independent, items=records)
-    if repair:
+    if repair or inspector is not None:
         report["repair"] = True
+    if inspector is not None:
+        report.update(owner=True, limb_version=inspector.limbs.version, offset_search=offset_search,
+                      team_owners=team_owners)
+    if extra is not None:
+        report["retry_version"] = extra.extra.version
     save_once(output/"swing.json", encode(report))
     return report
 
@@ -174,11 +243,16 @@ def main():
     parser.add_argument("--sheets", action="store_true")
     parser.add_argument("--independent", action="store_true", help="also report unlinked swing hints")
     parser.add_argument("--repair", action="store_true", help="inspect obscured turns and team contacts")
+    parser.add_argument("--owner", action="store_true", help="also check player and limb at first contact")
+    parser.add_argument("--team-owners", action="store_true", help="also check each linked follow-up")
+    parser.add_argument("--retry-pose", type=Path, help="trusted local YOLO pose weights for missed limbs")
+    parser.add_argument("--offset-search", action="store_true", help="also inspect nearby missed turns")
     args = parser.parse_args()
     os.umask(0o077)
     local(args.profile, ".json")
     report = run(args.folder, read(args.profile), args.output, args.cache,
-                 args.device, args.cached_only, args.sheets, args.independent, args.repair)
+                 args.device, args.cached_only, args.sheets, args.independent, args.repair,
+                 args.owner, args.offset_search, args.retry_pose, args.team_owners)
     print(args.output/"swing.json", len(report["items"]))
 
 
