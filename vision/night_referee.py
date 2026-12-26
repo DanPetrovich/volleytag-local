@@ -147,11 +147,12 @@ def run(folder, output, cache, box, team_row=None, rallies=None, device="cpu", o
         sides = side_map(wall_team)
         if sides.keys() - {row["set"] for row in rows}:
             raise ValueError("unknown set for wall side")
-        observed = []
+        observed, scanned = [], []
     detector = Observations(cache, device, only)
     frames, digits, blocked = [], [], []
     video_lock = data["video_sha256"]
     intervals = list(spans(rows, selected, gaps))
+    limit = None
     if intervals:
         from detect_nonmatch_intervals import duration_seconds
         limit = duration_seconds(video)
@@ -164,6 +165,7 @@ def run(folder, output, cache, box, team_row=None, rallies=None, device="cpu", o
         blocked.extend(exclusions(video, video_lock, lo, hi, cache, only))
         if court or wall is not None:
             observed.extend(court_frames(video, video_lock, lo, hi, wall, cache, only))
+            scanned.append((lo, hi))
     events = gestures(frames, blocked)
     updates = [u for u in changes(digits) if not any(a <= u["t"] <= b for a, b in blocked)]
     typed = contextual(events, rows)
@@ -179,8 +181,10 @@ def run(folder, output, cache, box, team_row=None, rallies=None, device="cpu", o
     packet = dict(forecast=lock, pose=detector.version, box=box, team_row=team_row,
                   rows=results, openings=pending, signals=events, review_only=True)
     if court or wall is not None:
+        from broadcast_check import check
         packet["court"] = audit(rows, results, pending, observed, wall, sides, blocked, events, updates, atlas)
         packet["court"]["calibration"] = calibration
+        packet["continuity"] = check(rows, results, pending, packet["court"], observed, scanned, limit)
     output.mkdir(mode=0o700, parents=True, exist_ok=False)
     save_once(output/"referee.json", encode(packet))
     return packet
